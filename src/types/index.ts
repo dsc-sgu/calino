@@ -177,9 +177,10 @@ export interface Calendar {
   // True for webcal subscriptions — event mutation is blocked at the store
   // boundary via isCalendarReadOnly().
   readOnly?: boolean
-  // Webcal only. Absent or false means the publisher's VALARMs do not fire
-  // (the default for an overlay). Set true from the subscription edit modal
-  // to opt in. CalDAV calendars ignore this field.
+  // Webcal: absent or false means the publisher's VALARMs do not fire (the
+  // default for an overlay). Set true from the subscription edit modal to opt
+  // in. Any other calendar: false, set from the sidebar, silences its
+  // reminders and the server's push of them; absent means they fire.
   notifyReminders?: boolean
 }
 
@@ -325,7 +326,7 @@ export interface CalendarActions {
 export type CalendarStore = CalendarState & CalendarActions
 
 /** UI language. See `src/lib/languages.ts` for the shipped catalogs. */
-export type Language = 'en' | 'da' | 'de' | 'es' | 'fr' | 'it' | 'nl'
+export type Language = 'en' | 'da' | 'de' | 'es' | 'fr' | 'it' | 'nl' | 'zh'
 export type DateFormat = 'MM/dd/yyyy' | 'dd/MM/yyyy' | 'yyyy-MM-dd'
 export type TimeFormat = '12h' | '24h'
 export type FirstDayOfWeek = 0 | 1 | 2 | 3 | 4 | 5 | 6
@@ -362,7 +363,13 @@ export interface AdjustableThemeSettings {
 
 export interface UserSettings {
   language: Language
+  /**
+   * Unread sync leftover. Seeded from the browser so another client's value
+   * round-trips. Display uses `homeTimezone`.
+   */
   timezone: string
+  /** IANA zone treated as the user's clock. `null` follows the browser. */
+  homeTimezone: string | null
   secondaryTimezoneEnabled: boolean
   secondaryTimezone: string | null
   secondaryTimezoneLabel: string | null

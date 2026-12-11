@@ -43,17 +43,24 @@
       "weekTasksAriaLabel": "Taken voor week {{number}}",
       "weekTasksEmpty": "Nog niets gepland voor deze week"
     },
+    "homeTimezone": {
+      "title": "Tijden getoond in {{zone}}"
+    },
     "day": {
       "backToAgenda": "Terug naar agenda"
     },
     "agenda": {
       "emptyTitle": "Niets gepland deze maand",
-      "emptyDescription": "Je agenda is leeg. Voeg een gebeurtenis toe om te beginnen."
+      "emptyDescription": "Je agenda is leeg. Voeg een gebeurtenis toe om te beginnen.",
+      "freeDays_one": "{{count}} dag vrij",
+      "freeDays_other": "{{count}} dagen vrij"
     },
     "year": {
       "weekNumber": "Week {{number}}"
     },
     "grid": {
+      "weekNumberHeader": "Wk",
+      "weekNumber": "W{{number}}",
       "openDayView": "{{date}} openen in dagweergave",
       "hasJournalEntriesFor": "Er zijn dagboeknotities voor {{date}}",
       "viewJournalEntries": "Dagboeknotities bekijken",
@@ -78,6 +85,8 @@
       "failedToDeleteCalendar": "Agenda verwijderen mislukt",
       "hideTasksInViews": "Taken verbergen in weergaven",
       "showTasksInViews": "Taken tonen in weergaven",
+      "muteReminders": "Herinneringen dempen",
+      "unmuteReminders": "Herinneringen inschakelen",
       "showCompletedTasks": "Voltooide taken tonen",
       "hideCompletedTasks": "Voltooide taken verbergen",
       "exportCalendar": "Agenda exporteren (.ics)",
@@ -444,7 +453,16 @@
         "hoursBefore_one": "{{count}} uur van tevoren",
         "hoursBefore_other": "{{count}} uur van tevoren",
         "daysBefore_one": "{{count}} dag van tevoren",
-        "daysBefore_other": "{{count}} dagen van tevoren"
+        "daysBefore_other": "{{count}} dagen van tevoren",
+        "custom": "Aangepast…",
+        "customInputAria": "Aangepaste herinnering",
+        "customUnitAria": "Eenheid van aangepaste herinnering",
+        "customAdd": "Toevoegen",
+        "customInvalid": "Voer een geheel getal tussen 0 en {{max}} minuten in.",
+        "unitMinutes": "Minuten",
+        "unitHours": "Uren",
+        "unitDays": "Dagen",
+        "unitWeeks": "Weken"
       }
     },
     "eventCard": {
@@ -482,6 +500,14 @@
       "thisOnly_task": "Alleen deze taak",
       "thisAndFollowing_event": "Deze en volgende gebeurtenissen",
       "thisAndFollowing_task": "Deze en volgende taken"
+    },
+    "unsavedChangesDialog": {
+      "title": "Wijzigingen opslaan?",
+      "message": "Je wijzigingen zijn niet opgeslagen.",
+      "save": "Opslaan",
+      "discard": "Verwerpen",
+      "discardDescription": "Wijzigingen verwerpen en sluiten",
+      "keepEditing": "Doorgaan met bewerken"
     },
     "eventModal": {
       "addressCopied": "Adres gekopieerd",

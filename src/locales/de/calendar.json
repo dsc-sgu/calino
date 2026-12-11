@@ -43,17 +43,24 @@
       "weekTasksAriaLabel": "Aufgaben für Woche {{number}}",
       "weekTasksEmpty": "Für diese Woche ist noch nichts geplant"
     },
+    "homeTimezone": {
+      "title": "Zeiten in {{zone}}"
+    },
     "day": {
       "backToAgenda": "Zur Agenda"
     },
     "agenda": {
       "emptyTitle": "Diesen Monat ist nichts geplant",
-      "emptyDescription": "Deine Agenda ist leer. Füge einen Termin hinzu."
+      "emptyDescription": "Deine Agenda ist leer. Füge einen Termin hinzu.",
+      "freeDays_one": "{{count}} Tag frei",
+      "freeDays_other": "{{count}} Tage frei"
     },
     "year": {
       "weekNumber": "Woche {{number}}"
     },
     "grid": {
+      "weekNumberHeader": "KW",
+      "weekNumber": "KW{{number}}",
       "openDayView": "{{date}} in Tagesansicht öffnen",
       "hasJournalEntriesFor": "Hat Journaleinträge für {{date}}",
       "viewJournalEntries": "Journaleinträge anzeigen",
@@ -78,6 +85,8 @@
       "failedToDeleteCalendar": "Kalender konnte nicht gelöscht werden",
       "hideTasksInViews": "Aufgaben in Ansichten ausblenden",
       "showTasksInViews": "Aufgaben in Ansichten anzeigen",
+      "muteReminders": "Erinnerungen stummschalten",
+      "unmuteReminders": "Erinnerungen einschalten",
       "showCompletedTasks": "Erledigte Aufgaben anzeigen",
       "hideCompletedTasks": "Erledigte Aufgaben ausblenden",
       "exportCalendar": "Kalender exportieren (.ics)",
@@ -332,7 +341,16 @@
         "hoursBefore_one": "{{count}} hour before",
         "hoursBefore_other": "{{count}} hours before",
         "daysBefore_one": "{{count}} day before",
-        "daysBefore_other": "{{count}} days before"
+        "daysBefore_other": "{{count}} days before",
+        "custom": "Benutzerdefiniert…",
+        "customInputAria": "Benutzerdefinierte Erinnerung",
+        "customUnitAria": "Einheit der benutzerdefinierten Erinnerung",
+        "customAdd": "Hinzufügen",
+        "customInvalid": "Ganze Zahl zwischen 0 und {{max}} Minuten eingeben.",
+        "unitMinutes": "Minuten",
+        "unitHours": "Stunden",
+        "unitDays": "Tage",
+        "unitWeeks": "Wochen"
       }
     },
     "eventCard": {
@@ -370,6 +388,14 @@
       "thisOnly_task": "This task only",
       "thisAndFollowing_event": "This and following events",
       "thisAndFollowing_task": "This and following tasks"
+    },
+    "unsavedChangesDialog": {
+      "title": "Änderungen speichern?",
+      "message": "Deine Änderungen wurden nicht gespeichert.",
+      "save": "Speichern",
+      "discard": "Verwerfen",
+      "discardDescription": "Änderungen verwerfen und schließen",
+      "keepEditing": "Weiter bearbeiten"
     },
     "eventModal": {
       "addressCopied": "Hinzufügenress copied",

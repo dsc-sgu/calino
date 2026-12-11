@@ -16,13 +16,13 @@ import {
   eachDayOfInterval,
   isSameMonth,
   isSameDay,
-  isToday,
   addMonths,
   subMonths,
   parseISO,
   getISOWeek,
 } from 'date-fns'
 import { CALENDAR_COLORS, config, TOAST_DURATION_MS } from '@/config'
+import { isHomeToday, useHomeTimezone } from '@/lib/homeTimezone'
 import {
   classifySyncError,
   shortSyncErrorMessage,
@@ -36,6 +36,7 @@ import { useCalDAV } from '@/features/caldav/hooks/useCalDAV'
 import { useUpdateCheck } from '@/hooks/useUpdateCheck'
 import { showToast } from '@/lib/toast'
 import { exportCalendarIcs } from '@/lib/icsExport'
+import { resendMutedCalendars } from '@/lib/serverPush'
 import { AddCalendarModal } from './AddCalendarModal'
 import { SyncStatusIndicator } from './SyncStatusIndicator'
 import { SubscribeCalendarModal } from './SubscribeCalendarModal'
@@ -47,6 +48,7 @@ import { MiniTasksSection } from './MiniTasksSection'
 import { useTranslation } from 'react-i18next'
 import i18n from '@/lib/i18n'
 import { formatDisplayDate } from '@/lib/datetime'
+import { yearComesFirst } from '@/lib/datePatterns'
 import styles from './Sidebar.module.css'
 
 let hasAutoSyncedCalendars = false
@@ -78,6 +80,7 @@ export function Sidebar({
   onCollapsedChange,
 }: SidebarProps): JSX.Element {
   const { t } = useTranslation(['calendar', 'common'])
+  useHomeTimezone()
   const prefersReducedMotion = useReducedMotion()
   const [internalCollapsed, setInternalCollapsed] = useState(false)
   const isCollapsed = controlledCollapsed ?? internalCollapsed
@@ -585,7 +588,11 @@ export function Sidebar({
                 <ChevronLeft />
               </button>
               <div style={{ position: 'relative' }} ref={dropdownRef}>
-                <span className={styles.miniMonth}>
+                <span
+                  className={`${styles.miniMonth} ${
+                    yearComesFirst() ? styles.miniMonthYearFirst : ''
+                  }`}
+                >
                   <button onClick={handleMonthClick} className={styles.miniMonthButton}>
                     {formatDisplayDate(effectiveMiniDate, 'MMMM')}
                   </button>
@@ -605,7 +612,9 @@ export function Sidebar({
                     </div>
                   )}
                   <button onClick={handleYearClick} className={styles.miniMonthButton}>
-                    {format(effectiveMiniDate, 'yyyy')}
+                    {yearComesFirst()
+                      ? `${format(effectiveMiniDate, 'yyyy')}年`
+                      : format(effectiveMiniDate, 'yyyy')}
                   </button>
                   {showYearDropdown && (
                     <div className={`${styles.yearDropdown} ${styles.yearDropdownRight}`}>
@@ -658,7 +667,7 @@ export function Sidebar({
                   {week.map((day) => {
                     const isCurrentMonth = isSameMonth(day, effectiveMiniDate)
                     const isSelected = isSameDay(day, parseISO(currentDate))
-                    const isTodayDate = isToday(day)
+                    const isTodayDate = isHomeToday(day)
                     return (
                       <button
                         key={day.toISOString()}
@@ -867,6 +876,51 @@ export function Sidebar({
                         >
                           {calendar.name}
                         </span>
+                      )}
+                      {/* A webcal overlay mutes its reminders in its own modal. */}
+                      {calendar.accountId && calendar.source !== 'webcal' && (
+                        <button
+                          type="button"
+                          className={`${styles.muteButton} ${calendar.notifyReminders === false ? styles.muted : ''}`}
+                          onClick={(event) => {
+                            // Inside the label, a click would also toggle visibility.
+                            event.preventDefault()
+                            updateCalendar(calendar.id, {
+                              notifyReminders:
+                                calendar.notifyReminders === false ? undefined : false,
+                            })
+                            if (calendar.accountId) void resendMutedCalendars(calendar.accountId)
+                          }}
+                          title={
+                            calendar.notifyReminders === false
+                              ? t('views.sidebar.unmuteReminders')
+                              : t('views.sidebar.muteReminders')
+                          }
+                          aria-label={
+                            calendar.notifyReminders === false
+                              ? t('views.sidebar.unmuteReminders')
+                              : t('views.sidebar.muteReminders')
+                          }
+                          aria-pressed={calendar.notifyReminders === false}
+                          data-component="calendar-mute-toggle"
+                          data-calendar-id={calendar.id}
+                        >
+                          <svg
+                            aria-hidden="true"
+                            width="14"
+                            height="14"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          >
+                            <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
+                            <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+                            {calendar.notifyReminders === false && <path d="M2 2l20 20" />}
+                          </svg>
+                        </button>
                       )}
                       {calendar.accountId && (
                         <button

@@ -6,7 +6,7 @@ import { useMemo, useState, useRef, useEffect } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { useVirtualizer, type Virtualizer } from '@tanstack/react-virtual'
 import { createPortal } from 'react-dom'
-import { format, startOfMonth, endOfMonth, eachDayOfInterval, parseISO, startOfDay } from 'date-fns'
+import { format, startOfMonth, endOfMonth, eachDayOfInterval, parseISO } from 'date-fns'
 import {
   DndContext,
   DragOverlay,
@@ -31,12 +31,21 @@ import { ContextMenu } from '@/components/common/ContextMenu'
 import { EmptyState } from '@/components/common/EmptyState'
 import { getEventColor } from '@/lib/eventColor'
 import {
+  allDayKey,
+  daysBetween,
+  formatDisplayDate,
   formatEventTime,
   pad2,
+  shiftAllDayValue,
   toEventInstant,
-  toZoneWallClock,
-  formatDisplayDate,
 } from '@/lib/datetime'
+import {
+  homeDayKey,
+  homeMinutes,
+  movedDueValue,
+  parseHomeWall,
+  useHomeTimezone,
+} from '@/lib/homeTimezone'
 import { useTranslation } from 'react-i18next'
 import i18n from '@/lib/i18n'
 import { safeCalDAVUpdate } from '@/lib/caldavHelpers'
@@ -354,26 +363,21 @@ function MonthScrollRestorer({
   scrolledMonthRef: React.MutableRefObject<string | null>
 }) {
   useEffect(() => {
-    const today = startOfDay(new Date())
     const viewDate = parseISO(currentDate)
-    const monthStart = startOfMonth(viewDate)
-    const monthEnd = endOfMonth(viewDate)
-    const viewMonthKey = format(monthStart, 'yyyy-MM')
+    const viewMonthKey = format(startOfMonth(viewDate), 'yyyy-MM')
 
     if (scrolledMonthRef.current !== viewMonthKey) {
-      if (today >= monthStart && today <= monthEnd) {
-        const todayKey = format(today, 'yyyy-MM-dd')
-        const index = dayGroups.findIndex(
-          (g) => g.type === 'day' && format(g.days[0], 'yyyy-MM-dd') === todayKey
-        )
-        if (index !== -1) {
-          // Delaying by one frame ensures the DOM has updated its scrollHeight
-          // for the new month, avoiding scroll clamping by the browser.
-          requestAnimationFrame(() => {
-            virtualizer.scrollToIndex(index, { align: 'start', behavior: 'auto' })
-            scrolledMonthRef.current = viewMonthKey
-          })
-        }
+      const todayKey = homeDayKey(new Date())
+      const index = dayGroups.findIndex(
+        (g) => g.type === 'day' && format(g.days[0], 'yyyy-MM-dd') === todayKey
+      )
+      if (index !== -1) {
+        // Delaying by one frame ensures the DOM has updated its scrollHeight
+        // for the new month, avoiding scroll clamping by the browser.
+        requestAnimationFrame(() => {
+          virtualizer.scrollToIndex(index, { align: 'start', behavior: 'auto' })
+          scrolledMonthRef.current = viewMonthKey
+        })
       } else {
         requestAnimationFrame(() => {
           virtualizer.scrollToIndex(0, { align: 'start', behavior: 'auto' })
@@ -388,6 +392,7 @@ function MonthScrollRestorer({
 
 export function AgendaView({ embedded = false }: { embedded?: boolean } = {}): JSX.Element {
   const { t } = useTranslation(['calendar', 'common'])
+  useHomeTimezone()
   const containerClass = `${styles.container} ${embedded ? styles.embedded : ''}`
   const currentDate = useCalendarStore((state) => state.currentDate)
   const calendars = useCalendarStore((state) => state.calendars)
@@ -479,12 +484,7 @@ export function AgendaView({ embedded = false }: { embedded?: boolean } = {}): J
   const monthKey = currentDate.slice(0, 7)
   const monthChangeMotion = useDateChangeMotion(monthKey)
 
-  const isCurrentMonthView = useMemo(() => {
-    const today = startOfDay(new Date())
-    const monthStart = startOfMonth(date)
-    const monthEnd = endOfMonth(date)
-    return today >= monthStart && today <= monthEnd
-  }, [date])
+  const isCurrentMonthView = useMemo(() => homeDayKey(new Date()).slice(0, 7) === monthKey, [monthKey])
 
   const handleEventClick = (e: React.MouseEvent, event: CalendarEvent): void => {
     if (e.button === 2) return
@@ -643,15 +643,15 @@ export function AgendaView({ embedded = false }: { embedded?: boolean } = {}): J
     if (extractOriginalEventId(originalEvent.id)) return
     if (calendars.find((calendar) => calendar.id === originalEvent.calendarId)?.readOnly) return
 
-    const sourceDate = format(
-      toEventInstant(
-        originalEvent.type === 'task'
-          ? originalEvent.dueDate || originalEvent.start
-          : originalEvent.start,
-        originalEvent.timezone
-      ),
-      'yyyy-MM-dd'
+    const sourceInstant = toEventInstant(
+      originalEvent.type === 'task'
+        ? originalEvent.dueDate || originalEvent.start
+        : originalEvent.start,
+      originalEvent.timezone
     )
+    const sourceDate = originalEvent.isAllDay
+      ? allDayKey(originalEvent.start)
+      : homeDayKey(sourceInstant)
     const isTask = originalEvent.type === 'task'
     const shouldPromoteTask = isTask && Boolean(originalEvent.parentTaskId)
     if (sourceDate === dayStr && !shouldPromoteTask) return
@@ -659,10 +659,11 @@ export function AgendaView({ embedded = false }: { embedded?: boolean } = {}): J
     const originalStart = toEventInstant(originalEvent.start, originalEvent.timezone)
     const originalEnd = toEventInstant(originalEvent.end, originalEvent.timezone)
     const durationMs = originalEnd.getTime() - originalStart.getTime()
+    const movedMinutes = homeMinutes(originalStart)
     const newStart = originalEvent.isAllDay
       ? parseISO(`${dayStr}T00:00:00`)
-      : parseISO(
-          `${dayStr}T${pad2(originalStart.getHours())}:${pad2(originalStart.getMinutes())}:00`
+      : parseHomeWall(
+          `${dayStr}T${pad2(Math.floor(movedMinutes / 60))}:${pad2(movedMinutes % 60)}:00`
         )
     const newEnd = new Date(newStart.getTime() + durationMs)
     let newDueDate = dayStr
@@ -673,16 +674,23 @@ export function AgendaView({ embedded = false }: { embedded?: boolean } = {}): J
         !originalEvent.dueDate.endsWith('T00:00:00') &&
         !originalEvent.dueDate.endsWith('T00:00')
       if (hasTime) {
-        const dueTime = `${pad2(originalDueDate.getHours())}:${pad2(originalDueDate.getMinutes())}:00`
-        newDueDate = originalEvent.timezone
-          ? toZoneWallClock(new Date(`${dayStr}T${dueTime}`).toISOString(), originalEvent.timezone)
-          : `${dayStr}T${dueTime}`
+        const dueMinutes = homeMinutes(originalDueDate)
+        const dueTime = `${pad2(Math.floor(dueMinutes / 60))}:${pad2(dueMinutes % 60)}:00`
+        newDueDate = movedDueValue(originalEvent.dueDate, originalEvent.timezone, dayStr, dueTime)
       }
     }
 
+    // An all-day event moves by whole days on its floating dates: local
+    // midnight sent as toISOString() is the previous day's date east of UTC,
+    // and that date part is what the all-day serializer writes.
+    const dayShift = originalEvent.isAllDay ? daysBetween(sourceDate, dayStr) : 0
     const updates: Partial<CalendarEvent> = {
-      start: newStart.toISOString(),
-      end: newEnd.toISOString(),
+      start: originalEvent.isAllDay
+        ? shiftAllDayValue(originalEvent.start, dayShift)
+        : newStart.toISOString(),
+      end: originalEvent.isAllDay
+        ? shiftAllDayValue(originalEvent.end, dayShift)
+        : newEnd.toISOString(),
       ...(isTask ? { dueDate: newDueDate, parentTaskId: undefined } : {}),
     }
 
@@ -713,7 +721,9 @@ export function AgendaView({ embedded = false }: { embedded?: boolean } = {}): J
       // Undated tasks have a technical start value from their VTODO import;
       // only tasks with an explicit due date belong on the agenda.
       if (event.type === 'task' && !event.dueDate) return
-      const eventDate = format(toEventInstant(event.start, event.timezone), 'yyyy-MM-dd')
+      const eventDate = event.isAllDay
+        ? event.start.slice(0, 10)
+        : homeDayKey(toEventInstant(event.start, event.timezone))
       // R4.6: push onto a stable array instead of spreading into a new
       // one. The previous `eventMap.set(k, [...existing, item])` was
       // O(k.length) per event, so for a day with N events it was O(N²)
@@ -771,7 +781,7 @@ export function AgendaView({ embedded = false }: { embedded?: boolean } = {}): J
       )
     })
 
-    const todayKey = format(new Date(), 'yyyy-MM-dd')
+    const todayKey = homeDayKey(new Date())
 
     const groups: DayGroup[] = []
     let i = 0
@@ -872,14 +882,13 @@ export function AgendaView({ embedded = false }: { embedded?: boolean } = {}): J
 
   useEffect(() => {
     const onJumpToToday = () => {
-      const today = startOfDay(new Date())
-      const todayKey = format(today, 'yyyy-MM-dd')
+      const todayKey = homeDayKey(new Date())
       const index = dayGroups.findIndex(
         (g) => g.type === 'day' && format(g.days[0], 'yyyy-MM-dd') === todayKey
       )
       if (index !== -1) {
         virtualizer.scrollToIndex(index, { align: 'start', behavior: 'auto' })
-        scrolledMonthRef.current = format(startOfMonth(today), 'yyyy-MM')
+        scrolledMonthRef.current = todayKey.slice(0, 7)
       }
     }
     window.addEventListener('calino:jumpToToday', onJumpToToday)
@@ -890,7 +899,7 @@ export function AgendaView({ embedded = false }: { embedded?: boolean } = {}): J
     const first = group.days[0]
     const last = group.days[group.days.length - 1]
     const freeDays = group.days.length - 1
-    const label = `${formatDisplayDate(first, 'EEE MMM d')} – ${formatDisplayDate(last, 'EEE MMM d')} · ${freeDays} day${freeDays === 1 ? '' : 's'} free`
+    const label = `${formatDisplayDate(first, 'EEE MMM d')} – ${formatDisplayDate(last, 'EEE MMM d')} · ${t('views.agenda.freeDays', { count: freeDays })}`
 
     return (
       <div className={styles.agendaSkip} key={`skip-${format(first, 'yyyy-MM-dd')}`}>
@@ -981,7 +990,7 @@ export function AgendaView({ embedded = false }: { embedded?: boolean } = {}): J
                     const dateKey = firstKey
                     const sortedEvents = eventsByDate.get(dateKey) || []
                     const isEmpty = !group.hasEvents
-                    const isToday = dateKey === format(new Date(), 'yyyy-MM-dd')
+                    const isToday = dateKey === homeDayKey(new Date())
 
                     return (
                       <div key={dateKey} onContextMenu={(e) => handleContextMenu(e, day)}>
@@ -1315,7 +1324,8 @@ export function AgendaView({ embedded = false }: { embedded?: boolean } = {}): J
 
                   const isPast = (() => {
                     if (fadePastDaysInAgenda === 'never') return false
-                    const isDayPast = group.days[group.days.length - 1] < startOfDay(new Date())
+                    const isDayPast =
+                      format(group.days[group.days.length - 1], 'yyyy-MM-dd') < homeDayKey(new Date())
                     if (!isDayPast) return false
                     if (fadePastDaysInAgenda === 'all') return true
                     return isCurrentMonthView

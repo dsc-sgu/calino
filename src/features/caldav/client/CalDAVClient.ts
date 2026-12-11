@@ -2,7 +2,9 @@ import { createDAVClient } from 'tsdav'
 import type {
   CalDAVCredentials,
   CalDAVCalendar,
+  CalendarUser,
   CreateCalendarOptions,
+  ServerSubscription,
   UpdateCalendarOptions,
 } from '../types'
 import type { CalendarBackend } from './CalendarBackend'
@@ -148,12 +150,17 @@ function parsePrivileges(raw: unknown): { canWrite: boolean } | null {
   const granted = new Set<string>()
   collectPrivilegeNames(privilege, granted)
   if (granted.size === 0) return null
+  // tsdav camelCases element names (`<write-content/>` arrives as
+  // `writeContent`), so compare without the hyphens. Radicale grants only
+  // `<write-content/>` on a calendar shared read-write, which otherwise reads
+  // as read-only.
+  for (const name of [...granted]) granted.add(name.replace(/-/g, ''))
   const canWrite =
     granted.has('write') ||
     granted.has('all') ||
     granted.has('unlocked') ||
-    granted.has('write-content') ||
-    granted.has('write-properties') ||
+    granted.has('writecontent') ||
+    granted.has('writeproperties') ||
     // A calendar you may add resources to is writable even if the server
     // spells that as bind/unbind rather than as a write aggregate.
     granted.has('bind')
@@ -364,11 +371,13 @@ export class CalDAVClient implements CalendarBackend {
         'd:current-user-privilege-set': {},
         'cs:subscribed': {},
         'cs:calendar-order': {},
+        'cs:calendar-hidden': {},
       },
       projectedProps: {
         currentUserPrivilegeSet: true,
         subscribed: true,
         calendarOrder: true,
+        calendarHidden: true,
       },
     })
 
@@ -399,6 +408,11 @@ export class CalDAVClient implements CalendarBackend {
         const readOnly = isSubscribed || (privileges !== null && !privileges.canWrite)
         const calendarOrderRaw = projected?.calendarOrder
         const calendarOrder = Number(calendarOrderRaw)
+        // A server that knows who signed in can ask for a calendar to arrive
+        // switched off (cs:calendar-hidden = 1), e.g. a colleague's calendar in
+        // a shared home set. Read once: a known url keeps the user's own choice.
+        // Compared as text because an empty element parses to an object.
+        const hiddenByServer = ['1', 'true'].includes(String(projected?.calendarHidden))
 
         return {
           id: cal.url || `cal-${index}-${createUuid()}`,
@@ -411,7 +425,7 @@ export class CalDAVClient implements CalendarBackend {
           // PROPFIND — capture them instead of discarding.
           ctag: (cal.ctag as string | null | undefined) ?? null,
           syncToken: (cal.syncToken as string | null | undefined) ?? null,
-          isVisible: true,
+          isVisible: !hiddenByServer,
           isDefault: index === 0,
           supportedComponents: cal.components ? supportedComponents : undefined,
           readOnly,
@@ -422,28 +436,93 @@ export class CalDAVClient implements CalendarBackend {
   }
 
   /**
+   * Collections the server holds as subscriptions to an external ICS feed
+   * (Radicale `VSUBSCRIBED`: resourcetype `cs:subscribed`, feed URL in
+   * `cs:source`). tsdav's `fetchCalendars` keeps only `calendar` collections, so
+   * these are invisible to it; one more PROPFIND on the calendar home finds
+   * them. Throws on a failed listing so callers can tell "none" from "unknown".
+   */
+  async fetchSubscribedCollections(): Promise<ServerSubscription[]> {
+    if (!navigator.onLine) {
+      throw new Error('No network connection. Please check your internet connection.')
+    }
+    const client = this.getClient()
+    const homeUrl = await this.findCalendarHome()
+    const responses = await client.propfind({
+      url: homeUrl,
+      depth: '1',
+      props: {
+        'd:resourcetype': {},
+        'd:displayname': {},
+        'ca:calendar-color': {},
+        'cs:source': {},
+      },
+    })
+
+    const subscriptions: ServerSubscription[] = []
+    for (const response of responses) {
+      const props = (response.props ?? {}) as Record<string, unknown>
+      const resourceTypes = props.resourcetype
+      if (resourceTypes == null || typeof resourceTypes !== 'object') continue
+      if (!('subscribed' in resourceTypes)) continue
+
+      // Radicale answers `<CS:source><href>url</href></CS:source>`; tolerate a
+      // bare-text source too.
+      const rawSource = props.source
+      const source =
+        typeof rawSource === 'string'
+          ? rawSource
+          : rawSource != null && typeof rawSource === 'object'
+            ? (rawSource as { href?: unknown }).href
+            : undefined
+      if (typeof source !== 'string' || !source.trim() || !response.href) continue
+
+      subscriptions.push({
+        url: resolveDavHref(homeUrl, response.href),
+        name:
+          typeof props.displayname === 'string' && props.displayname
+            ? props.displayname
+            : 'Subscription',
+        color: normalizeColor(props.calendarColor as string | null | undefined),
+        source: source.trim(),
+      })
+    }
+    return subscriptions
+  }
+
+  /**
    * Find a raw DAV calendar object by URL, using the cache when available.
    * Falls back to a network fetch if the cache is empty (e.g. after connect()
    * but before the first explicit fetchCalendars() call).
    */
   private async findCalendarByUrl(calendarUrl: string) {
+    const lookup = () =>
+      this.cachedCalendars.find((c) => {
+        if (c.url === calendarUrl) return true
+        // Legacy: stored URL may be proxy-prefixed (e.g. proxy/cal-encoded), decode it
+        try {
+          const decoded = decodeURIComponent(calendarUrl)
+          if (decoded === c.url) return true
+        } catch {
+          /* ignore decode errors */
+        }
+        return false
+      })
+
     // Lazily populate cache on first use after connect()
     if (this.cachedCalendars.length === 0) {
       const client = this.getClient()
       this.cachedCalendars = await client.fetchCalendars()
     }
 
-    const calendar = this.cachedCalendars.find((c) => {
-      if (c.url === calendarUrl) return true
-      // Legacy: stored URL may be proxy-prefixed (e.g. proxy/cal-encoded), decode it
-      try {
-        const decoded = decodeURIComponent(calendarUrl)
-        if (decoded === c.url) return true
-      } catch {
-        /* ignore decode errors */
-      }
-      return false
-    })
+    let calendar = lookup()
+    if (!calendar) {
+      // The client is shared and long-lived, so its list can predate a
+      // collection created since. List once more before calling it missing.
+      const client = this.getClient()
+      this.cachedCalendars = await client.fetchCalendars()
+      calendar = lookup()
+    }
 
     if (!calendar) {
       throw new Error(`Calendar not found: ${calendarUrl}`)
@@ -583,6 +662,14 @@ export class CalDAVClient implements CalendarBackend {
 
     const response = await this.proxyFetch(href, {
       method: 'GET',
+      // The REPORT that named this href already told us it changed, so a
+      // cached copy is by definition stale. Radicale answers GET with
+      // Last-Modified/ETag but no Cache-Control, which lets the browser serve
+      // the previously fetched body from its heuristic cache without ever
+      // contacting the server — the sync then commits the new token having
+      // stored the old data (#226). `no-store` adds no request headers, so it
+      // needs nothing extra from a CORS proxy (unlike `no-cache`/`reload`).
+      cache: 'no-store',
       headers: {
         Authorization: this.authHeader,
         Accept: 'text/calendar',
@@ -987,6 +1074,73 @@ export class CalDAVClient implements CalendarBackend {
       )
       if (!homeHref) return null
       return resolveDavHref(baseUrl, homeHref)
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * The signed-in user as scheduling knows them: the first `mailto:` entry of
+   * the principal's CALDAV:calendar-user-address-set (RFC 6638 §2.4.1) and its
+   * DAV:displayname, in one PROPFIND.
+   *
+   * The set is unordered and mixes URI schemes: sabre/dav lists `mailto:`
+   * addresses next to the principal URL, and Radicale answers with the
+   * principal path alone — a valid answer meaning "no address", not a
+   * failure. Only a request that could not be made or answered returns null.
+   */
+  async fetchCalendarUser(): Promise<CalendarUser | null> {
+    try {
+      // The stored URL as discovered, trailing slash included: some servers
+      // (Davis) answer PROPFIND only on the slashed form.
+      const principalHref = await this.propfindFirstHref(
+        this.serverUrl,
+        'DAV:',
+        'current-user-principal'
+      )
+      if (!principalHref) return null
+      const principalUrl = resolveDavHref(this.serverUrl, principalHref)
+
+      const response = await this.proxyFetch(principalUrl, {
+        method: 'PROPFIND',
+        headers: {
+          'Content-Type': 'application/xml; charset=utf-8',
+          Authorization: this.authHeader,
+          Depth: '0',
+        },
+        body: `<?xml version="1.0" encoding="UTF-8" ?>
+<d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+  <d:prop>
+    <c:calendar-user-address-set/>
+    <d:displayname/>
+  </d:prop>
+</d:propfind>`,
+      })
+      if (!response.ok && response.status !== 207) return null
+
+      const doc = this.parseXmlDocument(await response.text())
+      const addressSet = this.firstElementByLocalName(
+        doc,
+        'urn:ietf:params:xml:ns:caldav',
+        'calendar-user-address-set'
+      )
+      const hrefs = addressSet
+        ? Array.from(addressSet.getElementsByTagName('*')).filter((el) => el.localName === 'href')
+        : []
+      const mailto = hrefs
+        .map((el) => el.textContent?.trim() ?? '')
+        .find((href) => /^mailto:[^@\s]+@\S+$/i.test(href))
+
+      const displayName = this.firstElementByLocalName(
+        doc,
+        'DAV:',
+        'displayname'
+      )?.textContent?.trim()
+
+      return {
+        address: mailto ? mailto.slice('mailto:'.length) : null,
+        displayName: displayName || undefined,
+      }
     } catch {
       return null
     }

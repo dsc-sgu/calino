@@ -3,7 +3,14 @@ import { useState, useMemo, useEffect, useRef, useCallback, useId } from 'react'
 import { motion } from 'framer-motion'
 import { addDays, differenceInCalendarDays, format, parseISO } from 'date-fns'
 import { useTranslation } from 'react-i18next'
-import { pad2, toEventInstant, deviceTimezone, formatDisplayDate } from '@/lib/datetime'
+import { pad2, toEventInstant, formatDisplayDate } from '@/lib/datetime'
+import {
+  formatHome,
+  homeDayKey,
+  homeTimezone,
+  parseHomeWall,
+  useHomeTimezone,
+} from '@/lib/homeTimezone'
 import { createUuid } from '@/lib/uuid'
 import { calendarMutesReminders, useCalendarStore } from '@/store/calendarStore'
 import { useCalDAV } from '@/features/caldav/hooks/useCalDAV'
@@ -31,8 +38,11 @@ import { EventFormFields } from './EventFormFields'
 import { LocationPicker } from './LocationPicker'
 import { RecurrenceDialog } from './RecurrenceDialog'
 import { DeleteDialog } from './DeleteDialog'
+import { UnsavedChangesDialog } from './UnsavedChangesDialog'
 import { CategoryPicker } from './CategoryPicker'
 import { getInitialFormState, addMinutesToTimeStr, categoriesForCalendar } from './eventModalState'
+import { organizerForSave } from '../lib/defaultOrganizer'
+import { getAccountById } from '@/features/caldav/sync/accountStorage'
 import { useFocusTrap } from '@/hooks/useFocusTrap'
 import { useReducedMotion } from '@/hooks/useReducedMotion'
 import { useIsMobile } from '@/hooks/useIsMobile'
@@ -71,6 +81,7 @@ async function runNetworkWrites(writes: Array<() => Promise<void>>): Promise<voi
 
 export function EventModal(): JSX.Element | null {
   const { t } = useTranslation(['calendar', 'common'])
+  useHomeTimezone()
   const isModalOpen = useCalendarStore((state) => state.isModalOpen)
   const selectedEventId = useCalendarStore((state) => state.selectedEventId)
   const selectedDate = useCalendarStore((state) => state.selectedDate)
@@ -212,6 +223,8 @@ export function EventModal(): JSX.Element | null {
   const [reminders, setReminders] = useState<Reminder[]>(initialState.reminders)
   const [showRecurrenceDialog, setShowRecurrenceDialog] = useState(false)
   const [showDeleteDialog, setShowDeleteDialog] = useState(false)
+  const [showUnsavedDialog, setShowUnsavedDialog] = useState(false)
+  const saveButtonRef = useRef<HTMLButtonElement>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [showDescription, setShowDescription] = useState(!!initialState.description)
   const [attachments, setAttachments] = useState<CalendarAttachment[]>([])
@@ -284,17 +297,6 @@ export function EventModal(): JSX.Element | null {
     closeModalRef.current = closeModal
   })
 
-  // Close on Escape
-  useEffect(() => {
-    if (!isModalOpen) return
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        closeModalRef.current()
-      }
-    }
-    document.addEventListener('keydown', handleKeyDown)
-    return () => document.removeEventListener('keydown', handleKeyDown)
-  }, [isModalOpen])
   const [dueDate, setDueDate] = useState<string>('')
   // Optional first day of a multi-day task; '' means the task has no start.
   const [taskStartDate, setTaskStartDate] = useState<string>('')
@@ -307,6 +309,69 @@ export function EventModal(): JSX.Element | null {
     () => categoriesForCalendar(categories, calendars, events, calendarId, selectedCategories),
     [categories, calendars, events, calendarId, selectedCategories]
   )
+
+  // Unsaved changes: every field the form can edit, compared with the values
+  // the form was seeded with. The reset below clears `seededSnapshot` when it
+  // reseeds the form, and the render that follows records the seeded values.
+  // Changing a field back makes the form clean again. Attachments count by
+  // number only: they arrive from IndexedDB after the open, and their data
+  // URIs are too large to serialise on every render.
+  const formSnapshot = JSON.stringify([
+    title,
+    description,
+    location,
+    startDate,
+    startTime,
+    endDate,
+    endTime,
+    isAllDay,
+    calendarId,
+    recurring,
+    recurrence,
+    interval,
+    byWeekday,
+    byMonthDay,
+    byMonth,
+    byDayOrdinals,
+    endCondition,
+    endOnDate,
+    endAfterCount,
+    travelDuration,
+    transparency,
+    reminders,
+    attachments.length,
+    relatedTo,
+    attendees,
+    parentTaskId,
+    dueDate,
+    taskStartDate,
+    dueTime,
+    dueAllDay,
+    completed,
+    priority,
+    selectedCategories,
+  ])
+  const [seededSnapshot, setSeededSnapshot] = useState<string | null>(null)
+  if (seededSnapshot === null) setSeededSnapshot(formSnapshot)
+  // Text typed in a field but not yet added (an attendee address, a custom
+  // reminder value) counts as a change as well.
+  const [hasDraft, setHasDraft] = useState(false)
+  const isDirty = hasDraft || (seededSnapshot !== null && formSnapshot !== seededSnapshot)
+
+  // Escape closes the modal. With unsaved changes it asks first ("Save your
+  // changes?", as the Android app does) instead of throwing them away. The
+  // other dialogs stacked on this one handle their own Escape.
+  const hasStackedDialog = showUnsavedDialog || showRecurrenceDialog || showDeleteDialog
+  useEffect(() => {
+    if (!isModalOpen || hasStackedDialog) return
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      if (isDirty) setShowUnsavedDialog(true)
+      else closeModalRef.current()
+    }
+    document.addEventListener('keydown', handleKeyDown)
+    return () => document.removeEventListener('keydown', handleKeyDown)
+  }, [isModalOpen, isDirty, hasStackedDialog])
 
   const lastSelectedEventId = useRef<string | null>(null)
   const lastSelectedDate = useRef<string | null>(null)
@@ -521,6 +586,7 @@ export function EventModal(): JSX.Element | null {
 
       calendarTouchedRef.current = false
       durationTouchedRef.current = false
+      setSeededSnapshot(null)
 
       const requestedParent = subtaskParentId
         ? currentEvents.find((event) => event.id === subtaskParentId && event.type === 'task')
@@ -590,10 +656,10 @@ export function EventModal(): JSX.Element | null {
         const taskDueDate =
           occurrenceKey?.split('T')[0] ||
           existingEvent.dueDate?.split('T')[0] ||
-          format(toEventInstant(existingEvent.start, existingEvent.timezone), 'yyyy-MM-dd')
+          homeDayKey(toEventInstant(existingEvent.start, existingEvent.timezone))
         setDueDate(taskDueDate)
         seededDueDateRef.current = taskDueDate
-        const taskTime = format(
+        const taskTime = formatHome(
           toEventInstant(existingEvent.start, existingEvent.timezone),
           'HH:mm'
         )
@@ -613,7 +679,7 @@ export function EventModal(): JSX.Element | null {
         const newTaskDueDate =
           requestedParent?.dueDate?.split('T')[0] ||
           selectedDate?.split('T')[0] ||
-          format(new Date(), 'yyyy-MM-dd')
+          homeDayKey(new Date())
         setDueDate(newTaskDueDate)
         seededDueDateRef.current = newTaskDueDate
         // A time extracted from the photo is a real due time worth keeping;
@@ -891,11 +957,11 @@ export function EventModal(): JSX.Element | null {
 
     const localStart = isAllDay ? `${startDate}T00:00:00` : `${startDate}T${startTime}:00`
     const localEnd = isAllDay ? `${endDate}T23:59:59` : `${endDate}T${endTime}:00`
-    const existingStart = format(
+    const existingStart = formatHome(
       toEventInstant(existingEventForMode.start, existingEventForMode.timezone),
       "yyyy-MM-dd'T'HH:mm:ss"
     )
-    const existingEnd = format(
+    const existingEnd = formatHome(
       toEventInstant(existingEventForMode.end, existingEventForMode.timezone),
       "yyyy-MM-dd'T'HH:mm:ss"
     )
@@ -977,8 +1043,8 @@ export function EventModal(): JSX.Element | null {
     // trip the endMs <= startMs check below and permanently disable Save.
     if (isTaskMode) return false
     if (!isAllDay) {
-      const startMs = new Date(`${startDate}T${startTime}:00`).getTime()
-      const endMs = new Date(`${endDate}T${endTime}:00`).getTime()
+      const startMs = parseHomeWall(`${startDate}T${startTime}:00`).getTime()
+      const endMs = parseHomeWall(`${endDate}T${endTime}:00`).getTime()
       return endMs <= startMs
     }
     return endDate < startDate
@@ -1077,15 +1143,15 @@ export function EventModal(): JSX.Element | null {
       // throws away the zone the user picked. The instant is right, but an
       // RRULE attached to it is evaluated on *UTC* weekdays — for a 23:00 start
       // west of UTC that is the next day, so "every Mon–Fri" ran Sun–Thu. Stamp
-      // the device zone and store the wall clock instead, the same shape a
+      // the home zone and store the wall clock instead, the same shape a
       // synced TZID item has: the recurrence then repeats on the weekdays the
       // user chose, at the wall time they chose, and it exports as
       // `DTSTART;TZID=…` so other CalDAV clients agree with us.
       //
       // Only stamped when the item does not already carry a zone. An item
       // synced with a foreign TZID keeps today's behaviour: the form shows its
-      // times in the *device* zone, so writing them back as a wall clock would
-      // silently re-read them in the foreign zone. Those stay UTC instants,
+      // times in the home zone, so writing them back as a wall clock would
+      // silently re-read them in the foreign zone. Those stay real instants,
       // which createIcalDateTime converts to the event zone on write.
       const editedStoredEvent = isEditing
         ? events.find((event) => event.id === selectedEventId) ||
@@ -1095,10 +1161,10 @@ export function EventModal(): JSX.Element | null {
       // written `isAllDay` resolves to below.
       const effectiveAllDay = isTaskMode ? dueAllDay : isAllDay
       const stampDeviceZone = !effectiveAllDay && !editedStoredEvent?.timezone
-      const eventTimezone = stampDeviceZone ? deviceTimezone() : editedStoredEvent?.timezone
+      const eventTimezone = stampDeviceZone ? homeTimezone() : editedStoredEvent?.timezone
       /** A timed wall clock in the form's zone, stored in the item's own frame. */
       const storeTimed = (localWall: string): string =>
-        stampDeviceZone ? localWall : new Date(localWall).toISOString()
+        stampDeviceZone ? localWall : parseHomeWall(localWall).toISOString()
 
       const startDateTime = isAllDay ? `${startDate}T00:00:00` : storeTimed(localStart)
       const endDateTime = isAllDay ? `${endDate}T00:00:00` : storeTimed(localEnd)
@@ -1135,6 +1201,16 @@ export function EventModal(): JSX.Element | null {
       const taskTime = dueAllDay ? '00:00:00' : `${dueTime}:00`
       const taskEndTime = dueAllDay ? '23:59:59' : `${dueTime}:00`
 
+      // An event with attendees names its organizer: the user's own address on
+      // the calendar's account. Read from storage at save time, so an address a
+      // sync learnt while the modal was open still counts.
+      const accountId = calendars.find((calendar) => calendar.id === calendarId)?.accountId
+      const savedOrganizer = organizerForSave(
+        organizer,
+        attendees,
+        accountId ? getAccountById(accountId) : undefined
+      )
+
       if (isEditing && selectedEventId) {
         // For recurring-instance edits ("this occurrence" / "this and following"),
         // the clicked occurrence's date is encoded in the instance id as
@@ -1153,7 +1229,9 @@ export function EventModal(): JSX.Element | null {
           ? getOccurrenceStart(selectedStoredEvent, selectedEventId, originalEventId)
           : undefined
         const occDateStr = occurrenceKey?.split('T')[0] || startDate
-        const durationMs = new Date(endDateTime).getTime() - new Date(startDateTime).getTime()
+        const durationMs = stampDeviceZone
+          ? parseHomeWall(endDateTime).getTime() - parseHomeWall(startDateTime).getTime()
+          : new Date(endDateTime).getTime() - new Date(startDateTime).getTime()
         const occStartDateTime = isTaskMode
           ? `${occDateStr}T${taskTime}`
           : isAllDay
@@ -1173,12 +1251,12 @@ export function EventModal(): JSX.Element | null {
           occEndDateTime = `${endD.toISOString().split('T')[0]}T00:00:00`
         } else if (stampDeviceZone) {
           // Wall-clock frame: add the duration to the instant, then read it
-          // back as a device-zone wall clock so a DST transition inside the
+          // back as a home-zone wall clock so a DST transition inside the
           // occurrence does not shift the stored end by an hour.
           const occEnd = new Date(
             toEventInstant(occStartDateTime, eventTimezone).getTime() + durationMs
           )
-          occEndDateTime = format(occEnd, "yyyy-MM-dd'T'HH:mm:ss")
+          occEndDateTime = formatHome(occEnd, "yyyy-MM-dd'T'HH:mm:ss")
         } else {
           occEndDateTime = new Date(new Date(occStartDateTime).getTime() + durationMs).toISOString()
         }
@@ -1230,13 +1308,17 @@ export function EventModal(): JSX.Element | null {
             sequence: 0,
             relatedTo: relatedTo.length > 0 ? relatedTo : undefined,
             attendees: attendees.length > 0 ? attendees : undefined,
-            organizer,
+            organizer: savedOrganizer,
             attachments: attachments.length > 0 ? attachments : undefined,
           }
 
           const occurrenceDate = originalOccurrenceDate.split('T')[0]
           const masterWithoutLegacyExdate = {
             ...masterEvent,
+            // RFC 6638 §3.1: every component of one resource names the same
+            // organizer, so a first invitation on one occurrence names it on
+            // the series too.
+            organizer: masterEvent.organizer ?? exceptionEvent.organizer,
             excludedDates: masterEvent.excludedDates?.filter(
               (date) => date.split('T')[0] !== occurrenceDate
             ),
@@ -1337,7 +1419,7 @@ export function EventModal(): JSX.Element | null {
             sequence: 0,
             relatedTo: relatedTo.length > 0 ? relatedTo : undefined,
             attendees: attendees.length > 0 ? attendees : undefined,
-            organizer,
+            organizer: savedOrganizer,
             attachments: attachments.length > 0 ? attachments : undefined,
           }
 
@@ -1434,7 +1516,7 @@ export function EventModal(): JSX.Element | null {
             categories: selectedCategories,
             relatedTo: relatedTo.length > 0 ? relatedTo : undefined,
             attendees: attendees.length > 0 ? attendees : undefined,
-            organizer,
+            organizer: savedOrganizer,
             attachments: attachments.length > 0 ? attachments : undefined,
           })
           const cascadedTasks =
@@ -1486,7 +1568,7 @@ export function EventModal(): JSX.Element | null {
                   categories: selectedCategories,
                   relatedTo: relatedTo.length > 0 ? relatedTo : undefined,
                   attendees: attendees.length > 0 ? attendees : undefined,
-                  organizer,
+                  organizer: savedOrganizer,
                 },
                 {
                   title: seriesTitle,
@@ -1512,7 +1594,7 @@ export function EventModal(): JSX.Element | null {
                   categories: selectedCategories,
                   relatedTo: relatedTo.length > 0 ? relatedTo : undefined,
                   attendees: attendees.length > 0 ? attendees : undefined,
-                  organizer,
+                  organizer: savedOrganizer,
                   attachments: attachments.length > 0 ? attachments : undefined,
                 }
               )
@@ -1564,7 +1646,7 @@ export function EventModal(): JSX.Element | null {
           categories: selectedCategories,
           relatedTo: relatedTo.length > 0 ? relatedTo : undefined,
           attendees: attendees.length > 0 ? attendees : undefined,
-          organizer,
+          organizer: savedOrganizer,
           attachments: attachments.length > 0 ? attachments : undefined,
         }
         addEvent(newEvent)
@@ -1654,10 +1736,21 @@ export function EventModal(): JSX.Element | null {
     return null
   }
 
+  const canSave =
+    !!title.trim() &&
+    !isTimeRangeInvalid &&
+    !isCurrentCalendarReadOnly &&
+    compatibleCalendars.some((calendar) => calendar.id === calendarId)
+
   return (
+    // A click outside closes the modal at once only while it has no unsaved
+    // changes; otherwise it asks what to do with them. Coming back from another
+    // tab or app, the click that brings the window back, or a text selection
+    // released past the card's edge, lands here and would otherwise throw away
+    // what was typed.
     <div
       className={`${styles.modalBackdrop} ${isClosing ? styles.closing : ''}`}
-      onClick={animateClose}
+      onClick={isDirty ? () => setShowUnsavedDialog(true) : animateClose}
       data-component="modal-backdrop"
     >
       <motion.div
@@ -1936,6 +2029,7 @@ export function EventModal(): JSX.Element | null {
                     startIso={isAllDay ? `${startDate}T00:00:00` : `${startDate}T${startTime}:00`}
                     endIso={isAllDay ? `${endDate}T23:59:59` : `${endDate}T${endTime}:00`}
                     excludeEventId={originalEventId ?? selectedEventId ?? undefined}
+                    onDraftChange={setHasDraft}
                   />
                 )}
               </div>
@@ -2115,14 +2209,10 @@ export function EventModal(): JSX.Element | null {
                   )}
                 </div>
                 <button
+                  ref={saveButtonRef}
                   type="submit"
                   className={styles.modalSave}
-                  disabled={
-                    !title.trim() ||
-                    isTimeRangeInvalid ||
-                    isCurrentCalendarReadOnly ||
-                    !compatibleCalendars.some((calendar) => calendar.id === calendarId)
-                  }
+                  disabled={!canSave}
                   data-component="modal-save"
                 >
                   {/* No in-flight state: the save is applied locally and the
@@ -2143,6 +2233,20 @@ export function EventModal(): JSX.Element | null {
         onClose={() => setShowRecurrenceDialog(false)}
         onConfirm={handleRecurrenceDialogConfirm}
         isTask={isTaskMode}
+      />
+
+      <UnsavedChangesDialog
+        isOpen={showUnsavedDialog}
+        canSave={canSave}
+        onKeepEditing={() => setShowUnsavedDialog(false)}
+        onDiscard={() => {
+          setShowUnsavedDialog(false)
+          animateClose()
+        }}
+        onSave={() => {
+          setShowUnsavedDialog(false)
+          saveButtonRef.current?.click()
+        }}
       />
 
       <DeleteDialog
