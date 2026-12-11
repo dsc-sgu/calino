@@ -1,4 +1,4 @@
-import { useMemo, useState, type JSX } from 'react'
+import { useLayoutEffect, useMemo, useState, type JSX } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { CalendarAttendee, CalendarOrganizer, AttendeePartstat, CalendarEvent } from '@/types'
 import { useCalendarStore } from '@/store/calendarStore'
@@ -19,6 +19,8 @@ interface AttendeeSectionProps {
   excludeEventId?: string
   /** Seeds the mailto: subject/body. Omit while composing a brand-new event. */
   event?: CalendarEvent
+  /** Told whether the field holds typed text not yet added as an attendee. */
+  onDraftChange?: (hasDraft: boolean) => void
 }
 
 const AVAILABILITY_CLASSES: Record<Availability, string> = {
@@ -62,10 +64,20 @@ export function AttendeeSection({
   endIso,
   excludeEventId,
   event,
+  onDraftChange,
 }: AttendeeSectionProps): JSX.Element {
   const { t } = useTranslation('calendar')
   const [inputValue, setInputValue] = useState('')
   const [inputError, setInputError] = useState('')
+
+  // A half-typed address is an unsaved change too: the form around it must
+  // not close on an outside click and lose it. A layout effect, so the form
+  // knows before the next click lands.
+  const hasDraft = inputValue.trim() !== ''
+  useLayoutEffect(() => {
+    onDraftChange?.(hasDraft)
+    return () => onDraftChange?.(false)
+  }, [hasDraft, onDraftChange])
 
   const availabilityLabels: Record<Availability, string> = {
     available: t('modals.attendees.availability.free'),
@@ -92,10 +104,15 @@ export function AttendeeSection({
     const result = new Map<string, Availability>()
     if (!startIso || !endIso) return result
     for (const attendee of attendees) {
-      result.set(
+      const status = checkAttendeeAvailability(
         attendee.email,
-        checkAttendeeAvailability(attendee.email, startIso, endIso, events, null, excludeEventId)
+        startIso,
+        endIso,
+        events,
+        null,
+        excludeEventId
       )
+      if (status !== 'unknown') result.set(attendee.email, status)
     }
     return result
   }, [attendees, startIso, endIso, events, excludeEventId])
@@ -195,6 +212,31 @@ export function AttendeeSection({
         </div>
       )}
 
+      <div className={styles.addAttendeeRow}>
+        <input
+          type="email"
+          placeholder={t('modals.attendees.addAttendeePlaceholder')}
+          value={inputValue}
+          onChange={(e) => handleInputChange(e.target.value)}
+          onKeyDown={handleKeyDown}
+          className={styles.addAttendeeInput}
+          aria-label={t('modals.attendees.addAttendeeAria')}
+        />
+        <button
+          type="button"
+          className={styles.addAttendeeButton}
+          onClick={handleAdd}
+          disabled={!inputValue.trim()}
+        >
+          {t('modals.attendees.add')}
+        </button>
+      </div>
+      {inputError && (
+        <div style={{ color: 'var(--color-error)', fontSize: '12px', marginTop: '4px' }}>
+          {inputError}
+        </div>
+      )}
+
       {attendees.length > 0 && (
         <div className={styles.attendeeList}>
           {attendees.map((att) => (
@@ -236,31 +278,6 @@ export function AttendeeSection({
               </button>
             </div>
           ))}
-        </div>
-      )}
-
-      <div className={styles.addAttendeeRow}>
-        <input
-          type="email"
-          placeholder={t('modals.attendees.addAttendeePlaceholder')}
-          value={inputValue}
-          onChange={(e) => handleInputChange(e.target.value)}
-          onKeyDown={handleKeyDown}
-          className={styles.addAttendeeInput}
-          aria-label={t('modals.attendees.addAttendeeAria')}
-        />
-        <button
-          type="button"
-          className={styles.addAttendeeButton}
-          onClick={handleAdd}
-          disabled={!inputValue.trim()}
-        >
-          {t('modals.attendees.add')}
-        </button>
-      </div>
-      {inputError && (
-        <div style={{ color: 'var(--color-error)', fontSize: '12px', marginTop: '4px' }}>
-          {inputError}
         </div>
       )}
 

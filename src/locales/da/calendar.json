@@ -43,17 +43,24 @@
       "weekTasksAriaLabel": "Opgaver for uge {{number}}",
       "weekTasksEmpty": "Intet planlagt for denne uge endnu"
     },
+    "homeTimezone": {
+      "title": "Tider vist i {{zone}}"
+    },
     "day": {
       "backToAgenda": "Tilbage til dagsorden"
     },
     "agenda": {
       "emptyTitle": "Intet planlagt denne måned",
-      "emptyDescription": "Din dagsorden er tom. Tilføj en begivenhed for at komme i gang."
+      "emptyDescription": "Din dagsorden er tom. Tilføj en begivenhed for at komme i gang.",
+      "freeDays_one": "{{count}} dag fri",
+      "freeDays_other": "{{count}} dage fri"
     },
     "year": {
       "weekNumber": "Uge {{number}}"
     },
     "grid": {
+      "weekNumberHeader": "Uge",
+      "weekNumber": "U{{number}}",
       "openDayView": "Åbn {{date}} i dagsvisning",
       "hasJournalEntriesFor": "Har dagbogsindlæg for {{date}}",
       "viewJournalEntries": "Vis dagbogsindlæg",
@@ -78,6 +85,8 @@
       "failedToDeleteCalendar": "Kunne ikke slette kalenderen",
       "hideTasksInViews": "Skjul opgaver i visninger",
       "showTasksInViews": "Vis opgaver i visninger",
+      "muteReminders": "Slå påmindelser fra",
+      "unmuteReminders": "Slå påmindelser til",
       "showCompletedTasks": "Vis fuldførte opgaver",
       "hideCompletedTasks": "Skjul fuldførte opgaver",
       "exportCalendar": "Eksportér kalender (.ics)",
@@ -332,7 +341,16 @@
         "hoursBefore_one": "{{count}} time before",
         "hoursBefore_other": "{{count}} timer before",
         "daysBefore_one": "{{count}} dag before",
-        "daysBefore_other": "{{count}} dage before"
+        "daysBefore_other": "{{count}} dage before",
+        "custom": "Brugerdefineret…",
+        "customInputAria": "Brugerdefineret påmindelse",
+        "customUnitAria": "Enhed for brugerdefineret påmindelse",
+        "customAdd": "Tilføj",
+        "customInvalid": "Indtast et heltal mellem 0 og {{max}} minutter.",
+        "unitMinutes": "Minutter",
+        "unitHours": "Timer",
+        "unitDays": "Dage",
+        "unitWeeks": "Uger"
       }
     },
     "eventCard": {
@@ -370,6 +388,14 @@
       "thisOnly_task": "Kun denne opgave",
       "thisAndFollowing_event": "Denne og følgende begivenheder",
       "thisAndFollowing_task": "Denne og følgende opgaver"
+    },
+    "unsavedChangesDialog": {
+      "title": "Gem dine ændringer?",
+      "message": "Dine ændringer er ikke gemt.",
+      "save": "Gem",
+      "discard": "Kasser",
+      "discardDescription": "Kasser ændringer og luk",
+      "keepEditing": "Fortsæt redigering"
     },
     "eventModal": {
       "addressCopied": "Tilføjress copied",

@@ -43,17 +43,24 @@
       "weekTasksAriaLabel": "Tasks for week {{number}}",
       "weekTasksEmpty": "Nothing planned for this week yet"
     },
+    "homeTimezone": {
+      "title": "Times shown in {{zone}}"
+    },
     "day": {
       "backToAgenda": "Back to agenda"
     },
     "agenda": {
       "emptyTitle": "Nothing scheduled this month",
-      "emptyDescription": "Your agenda is clear. Add an event to get started."
+      "emptyDescription": "Your agenda is clear. Add an event to get started.",
+      "freeDays_one": "{{count}} day free",
+      "freeDays_other": "{{count}} days free"
     },
     "year": {
       "weekNumber": "Week {{number}}"
     },
     "grid": {
+      "weekNumberHeader": "W#",
+      "weekNumber": "W{{number}}",
       "openDayView": "Open {{date}} in day view",
       "hasJournalEntriesFor": "Has journal entries for {{date}}",
       "viewJournalEntries": "View journal entries",
@@ -78,6 +85,8 @@
       "failedToDeleteCalendar": "Failed to delete calendar",
       "hideTasksInViews": "Hide Tasks in Views",
       "showTasksInViews": "Show Tasks in Views",
+      "muteReminders": "Mute Reminders",
+      "unmuteReminders": "Unmute Reminders",
       "showCompletedTasks": "Show Completed Tasks",
       "hideCompletedTasks": "Hide Completed Tasks",
       "exportCalendar": "Export Calendar (.ics)",
@@ -444,7 +453,16 @@
         "hoursBefore_one": "{{count}} hour before",
         "hoursBefore_other": "{{count}} hours before",
         "daysBefore_one": "{{count}} day before",
-        "daysBefore_other": "{{count}} days before"
+        "daysBefore_other": "{{count}} days before",
+        "custom": "Custom…",
+        "customInputAria": "Custom reminder",
+        "customUnitAria": "Custom reminder unit",
+        "customAdd": "Add",
+        "customInvalid": "Enter a whole number between 0 and {{max}} minutes.",
+        "unitMinutes": "Minutes",
+        "unitHours": "Hours",
+        "unitDays": "Days",
+        "unitWeeks": "Weeks"
       }
     },
     "eventCard": {
@@ -482,6 +500,14 @@
       "thisOnly_task": "This task only",
       "thisAndFollowing_event": "This and following events",
       "thisAndFollowing_task": "This and following tasks"
+    },
+    "unsavedChangesDialog": {
+      "title": "Save your changes?",
+      "message": "Your changes haven’t been saved.",
+      "save": "Save",
+      "discard": "Discard",
+      "discardDescription": "Discard changes and close",
+      "keepEditing": "Keep editing"
     },
     "eventModal": {
       "addressCopied": "Address copied",

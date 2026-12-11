@@ -59,6 +59,7 @@ END:VCALENDAR`,
 
   const mockClientMethods = {
     fetchCalendars: vi.fn(),
+    propfind: vi.fn(),
     fetchCalendarObjects: vi.fn(),
     createCalendarObject: vi.fn(),
     updateCalendarObject: vi.fn(),
@@ -220,6 +221,131 @@ END:VCALENDAR`,
     })
   })
 
+  describe('fetchCalendarUser (RFC 6638 §2.4.1)', () => {
+    /** Answer the root with the principal and the principal with `principalBody`. */
+    function serve(principalBody: string, principalStatus = 207): string[] {
+      const bodies: string[] = []
+      fetchSpy.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input.toString()
+        bodies.push(String(init?.body ?? ''))
+        if (url === 'https://caldav.example.com') {
+          return new Response(radicalePrincipalResponse, { status: 207 })
+        }
+        if (url === 'https://caldav.example.com/ivan/') {
+          return new Response(principalBody, { status: principalStatus })
+        }
+        return new Response(null, { status: 404 })
+      })
+      return bodies
+    }
+
+    const radicalePrincipalResponse = `<?xml version="1.0" encoding="UTF-8" ?>
+<D:multistatus xmlns:D="DAV:">
+  <D:response>
+    <D:href>/</D:href>
+    <D:propstat>
+      <D:prop>
+        <D:current-user-principal>
+          <href>/ivan/</href>
+        </D:current-user-principal>
+      </D:prop>
+      <D:status>HTTP/1.1 200 OK</D:status>
+    </D:propstat>
+  </D:response>
+</D:multistatus>`
+
+    it('takes the first mailto: address and the display name (sabre/dav shape)', async () => {
+      const bodies = serve(`<?xml version="1.0" encoding="utf-8"?>
+<d:multistatus xmlns:d="DAV:" xmlns:cal="urn:ietf:params:xml:ns:caldav">
+  <d:response>
+    <d:href>/ivan/</d:href>
+    <d:propstat>
+      <d:prop>
+        <cal:calendar-user-address-set>
+          <d:href>/ivan/</d:href>
+          <d:href>mailto:ivan@example.com</d:href>
+          <d:href>mailto:ivan.alias@example.com</d:href>
+        </cal:calendar-user-address-set>
+        <d:displayname>Ivan Example</d:displayname>
+      </d:prop>
+      <d:status>HTTP/1.1 200 OK</d:status>
+    </d:propstat>
+  </d:response>
+</d:multistatus>`)
+      await client.connect()
+
+      await expect(client.fetchCalendarUser()).resolves.toEqual({
+        address: 'ivan@example.com',
+        displayName: 'Ivan Example',
+      })
+      // One PROPFIND to the principal asks for both properties.
+      expect(bodies[1]).toContain('calendar-user-address-set')
+      expect(bodies[1]).toContain('displayname')
+    })
+
+    it('reports no address when the set holds only the principal path (Radicale shape)', async () => {
+      // Radicale 3.x: unprefixed hrefs, and the displayname it does not have
+      // comes back in a 404 propstat.
+      serve(`<?xml version="1.0" encoding="UTF-8" ?>
+<D:multistatus xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
+  <D:response>
+    <D:href>/ivan/</D:href>
+    <D:propstat>
+      <D:prop>
+        <C:calendar-user-address-set>
+          <href>/ivan/</href>
+        </C:calendar-user-address-set>
+      </D:prop>
+      <D:status>HTTP/1.1 200 OK</D:status>
+    </D:propstat>
+    <D:propstat>
+      <D:prop>
+        <D:displayname />
+      </D:prop>
+      <D:status>HTTP/1.1 404 Not Found</D:status>
+    </D:propstat>
+  </D:response>
+</D:multistatus>`)
+      await client.connect()
+
+      await expect(client.fetchCalendarUser()).resolves.toEqual({
+        address: null,
+        displayName: undefined,
+      })
+    })
+
+    it('reads an unprefixed mailto: href', async () => {
+      serve(`<?xml version="1.0" encoding="UTF-8" ?>
+<D:multistatus xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
+  <D:response>
+    <D:href>/ivan/</D:href>
+    <D:propstat>
+      <D:prop>
+        <C:calendar-user-address-set>
+          <href>MAILTO:ivan@example.com</href>
+        </C:calendar-user-address-set>
+      </D:prop>
+      <D:status>HTTP/1.1 200 OK</D:status>
+    </D:propstat>
+  </D:response>
+</D:multistatus>`)
+      await client.connect()
+
+      await expect(client.fetchCalendarUser()).resolves.toMatchObject({
+        address: 'ivan@example.com',
+      })
+    })
+
+    it('returns null when the principal cannot be asked, so the caller retries later', async () => {
+      serve('Server error', 500)
+      await client.connect()
+      await expect(client.fetchCalendarUser()).resolves.toBe(null)
+
+      fetchSpy.mockRejectedValue(new TypeError('Failed to fetch'))
+      await expect(client.fetchCalendarUser()).resolves.toBe(null)
+    })
+  })
+
   describe('fetchCalendars', () => {
     it('fetches and maps calendars', async () => {
       await client.connect()
@@ -326,6 +452,25 @@ END:VCALENDAR`,
           projectedProps: {
             currentUserPrivilegeSet: {
               privilege: [{ read: {} }, { write: {} }, { 'write-content': {} }],
+            },
+          },
+        },
+      ])
+      await client.connect()
+
+      const calendars = await client.fetchCalendars()
+      expect(calendars[0].readOnly).toBe(false)
+    })
+
+    it('reads a calendar granting only writeContent as writable (Radicale share, tsdav camelCase)', async () => {
+      // tsdav camelCases element names; Radicale grants a calendar shared
+      // read-write only <write-content>, with no <write> or <all>.
+      mockClientMethods.fetchCalendars.mockResolvedValue([
+        {
+          ...mockCalendar,
+          projectedProps: {
+            currentUserPrivilegeSet: {
+              privilege: [{ read: {} }, { readFreeBusy: {} }, { writeContent: {} }],
             },
           },
         },
@@ -477,6 +622,61 @@ END:VCALENDAR`,
       await client.connect()
 
       await expect(client.fetchCalendars()).rejects.toThrow('No network connection')
+    })
+  })
+
+  describe('fetchSubscribedCollections (#237)', () => {
+    // tsdav's real shape for a Radicale VSUBSCRIBED collection: element names
+    // camelCased, `source` carrying an <href> child, and no `calendar` type.
+    const home = 'https://caldav.example.com/calendars/test/'
+
+    it('lists collections the server holds as external feeds', async () => {
+      mockClientMethods.propfind.mockResolvedValue([
+        { href: '/calendars/test/', props: { resourcetype: { principal: {}, collection: {} } } },
+        {
+          href: '/calendars/test/default/',
+          props: { resourcetype: { calendar: {}, collection: {} }, source: { href: {} } },
+        },
+        {
+          href: '/calendars/test/holidays/',
+          props: {
+            resourcetype: { subscribed: {}, collection: {} },
+            displayname: 'Holidays',
+            source: { href: 'https://example.com/holidays.ics' },
+          },
+        },
+      ])
+      await client.connect()
+      const found = await client.fetchSubscribedCollections()
+
+      expect(mockClientMethods.propfind).toHaveBeenCalledWith(
+        expect.objectContaining({ url: home, depth: '1' })
+      )
+      expect(found).toEqual([
+        {
+          url: 'https://caldav.example.com/calendars/test/holidays/',
+          name: 'Holidays',
+          color: expect.any(String),
+          source: 'https://example.com/holidays.ics',
+        },
+      ])
+    })
+
+    it('skips a subscribed collection that has no feed URL', async () => {
+      mockClientMethods.propfind.mockResolvedValue([
+        {
+          href: '/calendars/test/empty/',
+          props: { resourcetype: { subscribed: {} }, source: { href: {} } },
+        },
+      ])
+      await client.connect()
+      expect(await client.fetchSubscribedCollections()).toEqual([])
+    })
+
+    it('propagates a failed listing so callers can tell "none" from "unknown"', async () => {
+      mockClientMethods.propfind.mockRejectedValue(new Error('boom'))
+      await client.connect()
+      await expect(client.fetchSubscribedCollections()).rejects.toThrow('boom')
     })
   })
 
@@ -1712,6 +1912,14 @@ END:VCALENDAR`,
       const [calledUrl, init] = fetchSpy.mock.calls[0]
       expect(String(calledUrl)).toBe(href)
       expect(init?.method).toBe('GET')
+    })
+
+    it('bypasses the browser HTTP cache so a stale copy is never re-served (#226)', async () => {
+      fetchSpy.mockResolvedValueOnce(new Response(ICS, { status: 200 }))
+
+      await client.fetchResourceByHref(href)
+
+      expect(fetchSpy.mock.calls[0][1]?.cache).toBe('no-store')
     })
 
     it('returns null when the resource vanished between REPORT and GET', async () => {

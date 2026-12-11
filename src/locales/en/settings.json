@@ -21,6 +21,14 @@
   "saved": "Saved",
   "general": {
     "title": "General",
+    "homeTimezone": {
+      "label": "Home timezone",
+      "desc": "Events are shown and created in this zone. Automatic follows the browser.",
+      "ariaLabel": "Home timezone",
+      "automatic": "Automatic (browser)",
+      "search": "Search time zones",
+      "noResults": "No matching time zone"
+    },
     "dateFormat": {
       "label": "Date Format",
       "desc": "How dates appear throughout the app",
@@ -259,7 +267,10 @@
       "15minBefore": "15 minutes before",
       "30minBefore": "30 minutes before",
       "1hourBefore": "1 hour before",
-      "1dayBefore": "1 day before"
+      "1dayBefore": "1 day before",
+      "custom": "Custom…",
+      "customAriaLabel": "Custom default reminder value",
+      "customUnitAriaLabel": "Custom default reminder unit"
     }
   },
   "conflict": {
@@ -494,6 +505,20 @@
       "label": "Sound Alerts",
       "desc": "Play a sound when events are about to start",
       "ariaLabel": "Sound alerts"
+    },
+    "server": "Reminders from the server",
+    "serverPush": {
+      "desc": "Your server sends reminders as notifications, even while Calino is closed.",
+      "descOn": "On in this browser.",
+      "descInstallFirst": "Add Calino to the Home Screen, open it from there and turn this on in that app.",
+      "turnOn": "Turn on",
+      "sendTest": "Send test",
+      "enabled": "Reminders from the server are on. A test notification is on its way.",
+      "failed": "Could not turn on reminders from the server: {{error}}",
+      "testSent": "Test notification sent.",
+      "testFailed": "Could not send a test notification: {{error}}",
+      "offer": "Get reminders from {{name}} even while Calino is closed?",
+      "notNow": "Not now"
     },
     "deviceCalendar": "Device calendar",
     "calendarMirror": {

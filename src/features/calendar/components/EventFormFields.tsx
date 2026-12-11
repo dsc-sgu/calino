@@ -1,5 +1,5 @@
 import type { JSX } from 'react'
-import { useId, useState, useRef, useEffect } from 'react'
+import { useId, useState, useRef, useEffect, useLayoutEffect } from 'react'
 import { createPortal } from 'react-dom'
 import { createUuid } from '@/lib/uuid'
 import { useTranslation } from 'react-i18next'
@@ -13,9 +13,15 @@ import type {
   CalendarOrganizer,
 } from '@/types'
 import { useSettingsStore } from '@/store/settingsStore'
-import { daysBetween, addDays, deviceTimezone, getDateFnsLocale } from '@/lib/datetime'
+import { daysBetween, addDays, clockPattern, formatInZone } from '@/lib/datetime'
+import {
+  MAX_REMINDER_MINUTES,
+  parseReminderInput,
+  REMINDER_UNITS,
+  type ReminderUnit,
+} from '@/lib/reminderUnits'
+import { homeTimezone, parseHomeWall } from '@/lib/homeTimezone'
 import { format } from 'date-fns'
-import { formatInTimeZone } from 'date-fns-tz'
 import { normalizeTzid } from '@/lib/timezoneRegistry'
 import { AttachmentSection } from './AttachmentSection'
 import { AttendeeSection } from './AttendeeSection'
@@ -25,8 +31,8 @@ import { RecurrenceFields, RecurrenceToggle } from './RecurrenceFields'
 import styles from './EventModal.module.css'
 
 /**
- * The event's own times, for a series anchored in a zone other than the
- * device's. The form's fields are device-local, so this is the same moment
+ * The event's own times, for a series anchored in a zone other than home.
+ * The form's fields are home-zone wall clocks, so this is the same moment
  * read on the event's clock — what actually moves when the fields change.
  * Returns null when there is nothing to disambiguate.
  */
@@ -41,23 +47,22 @@ function foreignZoneTimes(
 ): { zoneLabel: string; times: string } | null {
   if (!eventTimezone || isAllDay) return null
   const calculationTimezone = normalizeTzid(eventTimezone)
-  if (calculationTimezone === normalizeTzid(deviceTimezone())) return null
+  if (calculationTimezone === normalizeTzid(homeTimezone())) return null
 
-  const startInstant = new Date(`${startDate}T${startTime}:00`)
-  const endInstant = new Date(`${endDate}T${endTime}:00`)
+  const startInstant = parseHomeWall(`${startDate}T${startTime}:00`)
+  const endInstant = parseHomeWall(`${endDate}T${endTime}:00`)
   if (Number.isNaN(startInstant.getTime()) || Number.isNaN(endInstant.getTime())) return null
 
-  const pattern = timeFormat === '24h' ? 'HH:mm' : 'h:mm a'
   let start: string
   let end: string
   try {
-    start = formatInTimeZone(startInstant, calculationTimezone, pattern)
-    end = formatInTimeZone(endInstant, calculationTimezone, pattern)
+    start = formatInZone(startInstant, calculationTimezone, clockPattern(timeFormat))
+    end = formatInZone(endInstant, calculationTimezone, clockPattern(timeFormat))
     // A late or early event can sit on a different calendar day over there, so
     // name the day when it differs — otherwise the times alone would mislead.
-    const startDay = formatInTimeZone(startInstant, calculationTimezone, 'yyyy-MM-dd')
+    const startDay = formatInZone(startInstant, calculationTimezone, 'yyyy-MM-dd')
     if (startDay !== startDate) {
-      start = `${formatInTimeZone(startInstant, calculationTimezone, 'MMM d', { locale: getDateFnsLocale() })}, ${start}`
+      start = `${formatInZone(startInstant, calculationTimezone, 'MMM d')}, ${start}`
     }
   } catch {
     // Unknown zone: better to show nothing than a wrong time.
@@ -75,7 +80,7 @@ function foreignZoneTimes(
 interface EventFormFieldsProps {
   /**
    * The event's own TZID, when it has one. The date/time fields always work in
-   * the device zone, so a foreign TZID is otherwise invisible: editing a 09:00
+   * the home zone, so a foreign TZID is otherwise invisible: editing a 09:00
    * Los Angeles meeting from Copenhagen shows 18:00 with nothing saying what
    * is actually being moved. Shown as a read-only line under the fields.
    */
@@ -133,6 +138,11 @@ interface EventFormFieldsProps {
   endIso: string
   /** Excluded from the availability scan so an event never clashes with itself. */
   excludeEventId?: string
+  /**
+   * Told whether a field holds typed text not yet added to the event: an
+   * attendee address or a custom reminder value.
+   */
+  onDraftChange?: (hasDraft: boolean) => void
 }
 
 const TRAVEL_DURATION_VALUES: (number | undefined)[] = [
@@ -148,7 +158,15 @@ const TRAVEL_DURATION_VALUES: (number | undefined)[] = [
   120,
 ]
 
-const REMINDER_VALUES: number[] = [0, 5, 10, 15, 30, 60, 120, 1440]
+const REMINDER_VALUES: number[] = [0, 5, 10, 15, 30, 60, 120, 240, 1440]
+
+/** Unit-select labels for the custom reminder input, keyed by ReminderUnit. */
+const REMINDER_UNIT_LABEL_KEYS: Record<ReminderUnit, string> = {
+  minutes: 'modals.eventForm.reminder.unitMinutes',
+  hours: 'modals.eventForm.reminder.unitHours',
+  days: 'modals.eventForm.reminder.unitDays',
+  weeks: 'modals.eventForm.reminder.unitWeeks',
+}
 
 /** Renders a travel-duration select option's label, e.g. "45 min" / "1.5 hours". */
 function travelDurationLabel(value: number | undefined, t: TFunction): string {
@@ -218,6 +236,7 @@ export function EventFormFields({
   startIso,
   endIso,
   excludeEventId,
+  onDraftChange,
 }: EventFormFieldsProps): JSX.Element {
   const { t } = useTranslation('calendar')
   // Instance-scoped ids for the label↔input pairs: hard-coded ids would
@@ -231,6 +250,20 @@ export function EventFormFields({
   const [reminderMenuPos, setReminderMenuPos] = useState({ top: 0, left: 0 })
   const reminderAddBtnRef = useRef<HTMLButtonElement>(null)
   const reminderMenuRef = useRef<HTMLDivElement>(null)
+  // Custom reminder entry: a "+ Add → Custom…" panel with a number + unit
+  // pair, collapsed to minutes on add.
+  const [customReminderOpen, setCustomReminderOpen] = useState(false)
+  const [customReminderValue, setCustomReminderValue] = useState('')
+  const [customReminderUnit, setCustomReminderUnit] = useState<ReminderUnit>('minutes')
+  const customReminderDraft =
+    reminderDropdownOpen && customReminderOpen && customReminderValue.trim() !== ''
+  const [attendeeDraft, setAttendeeDraft] = useState(false)
+  const hasDraft = customReminderDraft || attendeeDraft
+  // Layout effect: the modal must know before the next click lands.
+  useLayoutEffect(() => {
+    onDraftChange?.(hasDraft)
+    return () => onDraftChange?.(false)
+  }, [hasDraft, onDraftChange])
   const firstDayOfWeek = useSettingsStore((state) => state.firstDayOfWeek)
   const timeFormat = useSettingsStore((state) => state.timeFormat)
   const defaultDuration = useSettingsStore((state) => state.defaultDuration)
@@ -240,9 +273,12 @@ export function EventFormFields({
   }
 
   // Close reminder dropdown on outside click. The menu is portaled to
-  // document.body, so it's outside the button's subtree — check both.
+  // document.body, so it's outside the button's subtree — check both. A close
+  // also collapses the custom panel so the next open starts from the presets.
+  // A typed custom value keeps it open, as unsaved changes keep the form open:
+  // it takes Add, or the "+ Add" button, to go.
   useEffect(() => {
-    if (!reminderDropdownOpen) return
+    if (!reminderDropdownOpen || customReminderDraft) return
     const handleClick = (e: MouseEvent): void => {
       const target = e.target as Node
       if (
@@ -250,11 +286,28 @@ export function EventFormFields({
         !reminderMenuRef.current?.contains(target)
       ) {
         setReminderDropdownOpen(false)
+        setCustomReminderOpen(false)
       }
     }
     document.addEventListener('mousedown', handleClick)
     return () => document.removeEventListener('mousedown', handleClick)
-  }, [reminderDropdownOpen])
+  }, [reminderDropdownOpen, customReminderDraft])
+
+  const customReminderMinutes = parseReminderInput(customReminderValue, customReminderUnit)
+  const customReminderDuplicate =
+    customReminderMinutes !== null && reminders.some((r) => r.minutesBefore === customReminderMinutes)
+  const customReminderReady = customReminderMinutes !== null && !customReminderDuplicate
+
+  const addCustomReminder = (): void => {
+    if (customReminderMinutes === null || customReminderDuplicate) return
+    onRemindersChange([
+      ...reminders,
+      { id: createUuid(), minutesBefore: customReminderMinutes, method: 'popup' },
+    ])
+    setCustomReminderOpen(false)
+    setCustomReminderValue('')
+    setReminderDropdownOpen(false)
+  }
 
   // When the user toggles the Recurring checkbox on, also open the
   // "More" panel so the recurrence controls are visible. This is a
@@ -498,7 +551,11 @@ export function EventFormFields({
               ) : (
                 <div className={styles.reminderList}>
                   {reminders.map((reminder) => (
-                    <span key={reminder.id} className={styles.reminderChip}>
+                    <span
+                      key={reminder.id}
+                      className={styles.reminderChip}
+                      data-component="reminder-chip"
+                    >
                       {reminderLabel(reminder.minutesBefore, t)}
                       <button
                         type="button"
@@ -537,39 +594,112 @@ export function EventFormFields({
                         <div
                           ref={reminderMenuRef}
                           className={styles.reminderDropdown}
-                          role="listbox"
                           style={{
                             position: 'fixed',
                             top: reminderMenuPos.top,
                             left: reminderMenuPos.left,
                           }}
                         >
-                          {REMINDER_VALUES.filter(
-                            (value) => !reminders.some((r) => r.minutesBefore === value)
-                          ).map((value) => (
-                            <button
-                              key={value}
-                              type="button"
-                              className={styles.reminderDropdownItem}
-                              role="option"
-                              onClick={() => {
-                                onRemindersChange([
-                                  ...reminders,
-                                  { id: createUuid(), minutesBefore: value, method: 'popup' },
-                                ])
-                                setReminderDropdownOpen(false)
-                              }}
-                            >
-                              {reminderLabel(value, t)}
-                            </button>
-                          ))}
-                          {REMINDER_VALUES.every((value) =>
-                            reminders.some((r) => r.minutesBefore === value)
-                          ) && (
-                            <div className={styles.reminderDropdownEmpty}>
-                              {t('modals.eventForm.allOptionsAdded')}
-                            </div>
-                          )}
+                          <div role="listbox" aria-label={t('modals.eventForm.reminders')}>
+                            {REMINDER_VALUES.filter(
+                              (value) => !reminders.some((r) => r.minutesBefore === value)
+                            ).map((value) => (
+                              <button
+                                key={value}
+                                type="button"
+                                className={styles.reminderDropdownItem}
+                                role="option"
+                                onClick={() => {
+                                  onRemindersChange([
+                                    ...reminders,
+                                    { id: createUuid(), minutesBefore: value, method: 'popup' },
+                                  ])
+                                  setReminderDropdownOpen(false)
+                                  setCustomReminderOpen(false)
+                                }}
+                              >
+                                {reminderLabel(value, t)}
+                              </button>
+                            ))}
+                            {REMINDER_VALUES.every((value) =>
+                              reminders.some((r) => r.minutesBefore === value)
+                            ) && (
+                              <div className={styles.reminderDropdownEmpty}>
+                                {t('modals.eventForm.allOptionsAdded')}
+                              </div>
+                            )}
+                          </div>
+                          {/* Custom entry lives outside the listbox: it is a
+                              small form, not an option. */}
+                          <div className={styles.reminderCustomSection}>
+                            {customReminderOpen ? (
+                              <>
+                                <div className={styles.reminderCustomRow}>
+                                  <input
+                                    type="number"
+                                    className={styles.reminderCustomInput}
+                                    value={customReminderValue}
+                                    min={0}
+                                    max={MAX_REMINDER_MINUTES}
+                                    step={1}
+                                    aria-label={t('modals.eventForm.reminder.customInputAria')}
+                                    data-component="reminder-custom-input"
+                                    autoFocus
+                                    onChange={(e) => setCustomReminderValue(e.target.value)}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter') {
+                                        e.preventDefault()
+                                        if (customReminderReady) addCustomReminder()
+                                      }
+                                    }}
+                                  />
+                                  <select
+                                    className={styles.reminderCustomUnit}
+                                    value={customReminderUnit}
+                                    aria-label={t('modals.eventForm.reminder.customUnitAria')}
+                                    data-component="reminder-custom-unit"
+                                    onChange={(e) =>
+                                      setCustomReminderUnit(e.target.value as ReminderUnit)
+                                    }
+                                  >
+                                    {REMINDER_UNITS.map((unit) => (
+                                      <option key={unit.id} value={unit.id}>
+                                        {t(REMINDER_UNIT_LABEL_KEYS[unit.id])}
+                                      </option>
+                                    ))}
+                                  </select>
+                                  <button
+                                    type="button"
+                                    className={styles.reminderCustomAdd}
+                                    disabled={!customReminderReady}
+                                    data-component="reminder-custom-add"
+                                    onClick={addCustomReminder}
+                                  >
+                                    {t('modals.eventForm.reminder.customAdd')}
+                                  </button>
+                                </div>
+                                {customReminderValue !== '' && customReminderMinutes === null && (
+                                  <div
+                                    className={styles.reminderCustomInvalid}
+                                    data-component="reminder-custom-invalid"
+                                  >
+                                    {t('modals.eventForm.reminder.customInvalid', {
+                                      max: MAX_REMINDER_MINUTES,
+                                    })}
+                                  </div>
+                                )}
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                className={styles.reminderDropdownItem}
+                                data-component="reminder-custom-toggle"
+                                onClick={() => setCustomReminderOpen(true)}
+                              >
+                                {t('modals.eventForm.reminder.custom')}
+                              </button>
+                            )}
+                          </div>
                         </div>,
                         document.body
                       )}
@@ -622,6 +752,7 @@ export function EventFormFields({
             startIso={startIso}
             endIso={endIso}
             excludeEventId={excludeEventId}
+            onDraftChange={setAttendeeDraft}
           />
         </div>
       </div>

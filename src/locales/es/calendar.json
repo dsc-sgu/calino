@@ -43,17 +43,24 @@
       "weekTasksAriaLabel": "Tareas de la semana {{number}}",
       "weekTasksEmpty": "Aún no hay nada previsto para esta semana"
     },
+    "homeTimezone": {
+      "title": "Horas mostradas en {{zone}}"
+    },
     "day": {
       "backToAgenda": "Volver a la agenda"
     },
     "agenda": {
       "emptyTitle": "No hay nada programado este mes",
-      "emptyDescription": "Tu agenda está despejada. Añade un evento para empezar."
+      "emptyDescription": "Tu agenda está despejada. Añade un evento para empezar.",
+      "freeDays_one": "{{count}} día libre",
+      "freeDays_other": "{{count}} días libres"
     },
     "year": {
       "weekNumber": "Semana {{number}}"
     },
     "grid": {
+      "weekNumberHeader": "Sem",
+      "weekNumber": "S{{number}}",
       "openDayView": "Abre {{date}} en la vista diaria",
       "hasJournalEntriesFor": "Hay entradas del diario para {{date}}",
       "viewJournalEntries": "Ver entradas de diario",
@@ -78,6 +85,8 @@
       "failedToDeleteCalendar": "No se pudo eliminar el calendario",
       "hideTasksInViews": "Ocultar tareas en las vistas",
       "showTasksInViews": "Mostrar tareas en las vistas",
+      "muteReminders": "Silenciar recordatorios",
+      "unmuteReminders": "Activar recordatorios",
       "showCompletedTasks": "Mostrar tareas completadas",
       "hideCompletedTasks": "Ocultar tareas completadas",
       "exportCalendar": "Exportar calendario (.ics)",
@@ -444,7 +453,16 @@
         "hoursBefore_one": "{{count}} hora antes",
         "hoursBefore_other": "{{count}} horas antes",
         "daysBefore_one": "{{count}} día antes",
-        "daysBefore_other": "{{count}} días antes"
+        "daysBefore_other": "{{count}} días antes",
+        "custom": "Personalizado…",
+        "customInputAria": "Recordatorio personalizado",
+        "customUnitAria": "Unidad del recordatorio personalizado",
+        "customAdd": "Añadir",
+        "customInvalid": "Introduce un número entero entre 0 y {{max}} minutos.",
+        "unitMinutes": "Minutos",
+        "unitHours": "Horas",
+        "unitDays": "Días",
+        "unitWeeks": "Semanas"
       }
     },
     "eventCard": {
@@ -482,6 +500,14 @@
       "thisOnly_task": "Solo esta tarea",
       "thisAndFollowing_event": "Este y los siguientes eventos.",
       "thisAndFollowing_task": "Esta y las siguientes tareas."
+    },
+    "unsavedChangesDialog": {
+      "title": "¿Guardar los cambios?",
+      "message": "Tus cambios no se han guardado.",
+      "save": "Guardar",
+      "discard": "Descartar",
+      "discardDescription": "Descartar los cambios y cerrar",
+      "keepEditing": "Seguir editando"
     },
     "eventModal": {
       "addressCopied": "Dirección copiada",

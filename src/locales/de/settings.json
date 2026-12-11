@@ -21,6 +21,14 @@
   "saved": "Gespeichert",
   "general": {
     "title": "Allgemein",
+    "homeTimezone": {
+      "label": "Heimatzeitzone",
+      "desc": "Termine werden in dieser Zeitzone angezeigt und erstellt. Automatisch folgt dem Browser.",
+      "ariaLabel": "Heimatzeitzone",
+      "automatic": "Automatisch (Browser)",
+      "search": "Zeitzonen suchen",
+      "noResults": "Keine passende Zeitzone"
+    },
     "dateFormat": {
       "label": "Datumsformat",
       "desc": "So werden Datumsangaben in der App angezeigt",
@@ -259,7 +267,10 @@
       "15minBefore": "15 Minuten vorher",
       "30minBefore": "30 Minuten vorher",
       "1hourBefore": "1 Stunde vorher",
-      "1dayBefore": "1 Tag vorher"
+      "1dayBefore": "1 Tag vorher",
+      "custom": "Benutzerdefiniert…",
+      "customAriaLabel": "Benutzerdefinierter Wert der Standarderinnerung",
+      "customUnitAriaLabel": "Einheit der benutzerdefinierten Standarderinnerung"
     }
   },
   "conflict": {
@@ -494,6 +505,20 @@
       "label": "Klangbenachrichtigungen",
       "desc": "Einen Ton abspielen, wenn Termine bald beginnen",
       "ariaLabel": "Klangbenachrichtigungen"
+    },
+    "server": "Erinnerungen vom Server",
+    "serverPush": {
+      "desc": "Ihr Server sendet Erinnerungen als Benachrichtigungen, auch wenn Calino geschlossen ist.",
+      "descOn": "In diesem Browser aktiviert.",
+      "descInstallFirst": "Fügen Sie Calino zum Home-Bildschirm hinzu, öffnen Sie es von dort und aktivieren Sie dies in dieser App.",
+      "turnOn": "Aktivieren",
+      "sendTest": "Test senden",
+      "enabled": "Erinnerungen vom Server sind aktiviert. Eine Testbenachrichtigung ist unterwegs.",
+      "failed": "Erinnerungen vom Server konnten nicht aktiviert werden: {{error}}",
+      "testSent": "Testbenachrichtigung gesendet.",
+      "testFailed": "Testbenachrichtigung konnte nicht gesendet werden: {{error}}",
+      "offer": "Erinnerungen von {{name}} erhalten, auch wenn Calino geschlossen ist?",
+      "notNow": "Nicht jetzt"
     },
     "deviceCalendar": "Gerätekalender",
     "calendarMirror": {

@@ -6,12 +6,15 @@ import {
   fr as frLocale,
   it as itLocale,
   nl as nlLocale,
+  zhCN as zhLocale,
 } from 'date-fns/locale'
 import type { Locale } from 'date-fns'
 import type { DateFormat } from '@/types'
 import { fromZonedTime, formatInTimeZone } from 'date-fns-tz'
 import { normalizeTzid } from '@/lib/timezoneRegistry'
+import { homeTimezone, homeTimezoneOverride } from '@/lib/homeTimezone'
 import { currentLanguage } from '@/lib/i18n'
+import { localizeDisplayPattern } from '@/lib/datePatterns'
 import type { TimeFormat } from '@/types'
 
 // ─── Locale-aware display formatting ─────────────────────────────────────────
@@ -31,6 +34,7 @@ const DATE_FNS_LOCALES: Record<string, Locale | undefined> = {
   fr: frLocale,
   it: itLocale,
   nl: nlLocale,
+  zh: zhLocale,
 }
 
 /** The date-fns locale matching the active UI language. */
@@ -42,11 +46,13 @@ export function getDateFnsLocale(): Locale | undefined {
  * Format a date for *display*, in the active UI language.
  *
  * Use this — never bare `format()` — whenever the output contains a month or
- * weekday name, or an ordering a reader would notice.
+ * weekday name, or an ordering a reader would notice. A pattern whose word
+ * order differs in the active locale is rewritten by
+ * `localizeDisplayPattern`; one with no rewrite formats exactly as written.
  */
 export function formatDisplayDate(date: Date | string, pattern: string): string {
   const d = typeof date === 'string' ? parseISO(date) : date
-  return format(d, pattern, { locale: getDateFnsLocale() })
+  return format(d, localizeDisplayPattern(pattern), { locale: getDateFnsLocale() })
 }
 
 /** `'December 2024'` — month and year, e.g. the calendar header. */
@@ -123,8 +129,8 @@ export function formatTime(
   variant: 'full' | 'hour' = 'full'
 ): string {
   const d = typeof date === 'string' ? parseISO(date) : date
-  const pattern = timeFormat === '24h' ? 'HH:mm' : variant === 'hour' ? 'h a' : 'h:mm a'
-  return format(d, pattern, { locale: getDateFnsLocale() })
+  const pattern = clockPattern(timeFormat, variant)
+  return format(d, localizeDisplayPattern(pattern), { locale: getDateFnsLocale() })
 }
 
 /**
@@ -133,8 +139,7 @@ export function formatTime(
  */
 export function formatDateLong(date: Date | string, timeFormat: TimeFormat = '24h'): string {
   const d = typeof date === 'string' ? parseISO(date) : date
-  const timePattern = timeFormat === '24h' ? 'HH:mm' : 'h:mm a'
-  return formatDisplayDate(d, `MMM d, yyyy ${timePattern}`)
+  return formatDisplayDate(d, `MMM d, yyyy ${clockPattern(timeFormat)}`)
 }
 
 /**
@@ -142,16 +147,15 @@ export function formatDateLong(date: Date | string, timeFormat: TimeFormat = '24
  *
  * TZID events store naive wall clocks in the event zone (event.timezone), so
  * they must be read through date-fns-tz in that zone; a trailing Z is a
- * genuine instant; floating strings are device-local. Falls back to a
- * device-local parse when the zone cannot be resolved, which keeps locally-
- * created events (which never carry a timezone) and unknown TZIDs behaving
- * as before.
+ * genuine instant. A floating string is a wall clock in the home zone when
+ * that setting is set, and a device-local parse when it is empty. Falls back
+ * to a device-local parse when the zone cannot be resolved.
  */
 /**
- * The device's IANA zone, with a UTC fallback when Intl cannot resolve one.
- * This is the zone a locally-created timed event is stamped with (issue #126):
- * the wall clock the user typed is meaningless without one, and a bare UTC
- * instant makes an RRULE repeat on UTC weekdays rather than the user's.
+ * The browser's IANA zone, with a UTC fallback when Intl cannot resolve one.
+ * Display and newly created events use the home zone (`homeTimezone`), which
+ * falls back to this value. A wall clock is meaningless without a zone, and a
+ * bare UTC instant makes an RRULE repeat on UTC weekdays (issue #126).
  */
 export function deviceTimezone(): string {
   try {
@@ -159,6 +163,64 @@ export function deviceTimezone(): string {
   } catch {
     return 'UTC'
   }
+}
+
+function resolvedZone(zone: string): string {
+  return normalizeTzid(zone)
+}
+
+/** `yyyy-MM-dd` of an instant in `zone`. */
+export function zonedDayKey(instant: Date, zone: string): string {
+  return formatInTimeZone(instant, resolvedZone(zone), 'yyyy-MM-dd')
+}
+
+/** Minutes since midnight of an instant in `zone`. */
+export function zonedMinutes(instant: Date, zone: string): number {
+  const name = resolvedZone(zone)
+  const hours = Number(formatInTimeZone(instant, name, 'H'))
+  const minutes = Number(formatInTimeZone(instant, name, 'm'))
+  return hours * 60 + minutes
+}
+
+/** Format an instant in `zone`. Numeric patterns do not depend on locale. */
+export function formatInZone(instant: Date, zone: string, pattern: string): string {
+  return formatInTimeZone(instant, resolvedZone(zone), localizeDisplayPattern(pattern), {
+    locale: getDateFnsLocale(),
+  })
+}
+
+/**
+ * Instant denoted by a naive `yyyy-MM-ddTHH:mm[:ss]` wall clock in `zone`.
+ * Falls back to a device-local parse when the zone cannot be resolved.
+ */
+export function parseWallClock(naive: string, zone: string): Date {
+  const normalized = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(naive) ? `${naive}:00` : naive
+  try {
+    const zoned = fromZonedTime(normalized, resolvedZone(zone))
+    if (!Number.isNaN(zoned.getTime())) return zoned
+  } catch {
+    // Unknown zone — fall through.
+  }
+  return parseISO(normalized)
+}
+
+/** True when the string names a genuine instant rather than a naive wall clock. */
+export function isInstantString(iso: string): boolean {
+  return /Z$/i.test(iso) || /[+-]\d{2}:?\d{2}$/.test(iso)
+}
+
+/** Midnight at the start of `dayKey` in `zone`. Probes forward if 00:00 is skipped. */
+export function zonedMidnight(dayKey: string, zone: string): Date {
+  const instant = parseWallClock(`${dayKey}T00:00:00`, zone)
+  if (zonedDayKey(instant, zone) === dayKey) return instant
+  for (let minutes = 1; minutes <= 180; minutes++) {
+    const probe = parseWallClock(
+      `${dayKey}T${pad2(Math.floor(minutes / 60))}:${pad2(minutes % 60)}:00`,
+      zone
+    )
+    if (zonedDayKey(probe, zone) === dayKey) return probe
+  }
+  return instant
 }
 
 export function toEventInstant(iso: string, timezone?: string): Date {
@@ -171,6 +233,9 @@ export function toEventInstant(iso: string, timezone?: string): Date {
       // Unknown zone name - fall through to the device-local interpretation.
     }
   }
+  // Empty home stays on parseISO, including inside a DST gap.
+  const override = !timezone && !isInstantString(iso) ? homeTimezoneOverride() : null
+  if (override) return parseWallClock(iso, override)
   return parseISO(iso)
 }
 
@@ -184,7 +249,16 @@ export function formatEventTime(
   timeFormat: TimeFormat,
   variant: 'full' | 'hour' = 'full'
 ): string {
-  return formatTime(toEventInstant(date, timezone), timeFormat, variant)
+  return formatInZone(
+    toEventInstant(date, timezone),
+    homeTimezone(),
+    clockPattern(timeFormat, variant)
+  )
+}
+
+/** Same patterns as `formatTime`, so a home-zone label matches it when the zones agree. */
+export function clockPattern(timeFormat: TimeFormat, variant: 'full' | 'hour' = 'full'): string {
+  return timeFormat === '24h' ? 'HH:mm' : variant === 'hour' ? 'h a' : 'h:mm a'
 }
 
 /**
@@ -270,6 +344,30 @@ export function addDays(date: string, days: number): string {
   const d = new Date(`${date}T00:00:00Z`)
   d.setUTCDate(d.getUTCDate() + days)
   return d.toISOString().split('T')[0]!
+}
+
+/**
+ * The calendar day of an all-day `start`/`end` value. All-day values are
+ * floating (`yyyy-MM-dd`, optionally `T00:00:00`); one carrying a UTC offset
+ * (written by an older build as an instant) is read as the device-local day
+ * it stands for.
+ */
+export function allDayKey(value: string): string {
+  const time = value.slice(10)
+  if (/(?:[zZ]|[+-]\d{2}:?\d{2})$/.test(time)) return format(parseISO(value), 'yyyy-MM-dd')
+  return value.slice(0, 10)
+}
+
+/**
+ * Move an all-day `start`/`end` value by whole days, keeping its floating
+ * shape. Never goes through an instant: the all-day serializer writes the date
+ * part of the string, and east of UTC local midnight's UTC date is the day
+ * before.
+ */
+export function shiftAllDayValue(value: string, days: number): string {
+  const time = value.slice(10)
+  const floatingTime = /(?:[zZ]|[+-]\d{2}:?\d{2})$/.test(time) ? '' : time
+  return `${addDays(allDayKey(value), days)}${floatingTime}`
 }
 
 /**

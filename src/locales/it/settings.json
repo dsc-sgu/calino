@@ -21,6 +21,14 @@
   "saved": "Salvato",
   "general": {
     "title": "Generale",
+    "homeTimezone": {
+      "label": "Fuso orario di casa",
+      "desc": "Gli eventi vengono mostrati e creati in questo fuso. Automatico segue il browser.",
+      "ariaLabel": "Fuso orario di casa",
+      "automatic": "Automatico (browser)",
+      "search": "Cerca fusi orari",
+      "noResults": "Nessun fuso orario corrispondente"
+    },
     "dateFormat": {
       "label": "Formato data",
       "desc": "Come vengono visualizzate le date nell'app",
@@ -259,7 +267,10 @@
       "15minBefore": "15 minuti prima",
       "30minBefore": "30 minuti prima",
       "1hourBefore": "1 ora prima",
-      "1dayBefore": "1 giorno prima"
+      "1dayBefore": "1 giorno prima",
+      "custom": "Personalizzato…",
+      "customAriaLabel": "Valore personalizzato del promemoria predefinito",
+      "customUnitAriaLabel": "Unità del promemoria predefinito personalizzato"
     }
   },
   "conflict": {
@@ -494,6 +505,20 @@
       "label": "Avvisi sonori",
       "desc": "Riproduci un suono quando gli eventi stanno per iniziare",
       "ariaLabel": "Avvisi sonori"
+    },
+    "server": "Promemoria dal server",
+    "serverPush": {
+      "desc": "Il tuo server invia i promemoria come notifiche, anche quando Calino è chiuso.",
+      "descOn": "Attivo in questo browser.",
+      "descInstallFirst": "Aggiungi Calino alla schermata Home, aprilo da lì e attiva questa opzione in quell’app.",
+      "turnOn": "Attiva",
+      "sendTest": "Invia prova",
+      "enabled": "I promemoria dal server sono attivi. Una notifica di prova è in arrivo.",
+      "failed": "Impossibile attivare i promemoria dal server: {{error}}",
+      "testSent": "Notifica di prova inviata.",
+      "testFailed": "Impossibile inviare una notifica di prova: {{error}}",
+      "offer": "Ricevere i promemoria da {{name}} anche quando Calino è chiuso?",
+      "notNow": "Non ora"
     },
     "deviceCalendar": "Calendario del dispositivo",
     "calendarMirror": {

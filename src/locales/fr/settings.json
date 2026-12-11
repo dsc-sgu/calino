@@ -21,6 +21,14 @@
   "saved": "Enregistré",
   "general": {
     "title": "Général",
+    "homeTimezone": {
+      "label": "Fuseau horaire principal",
+      "desc": "Les événements sont affichés et créés dans ce fuseau. Automatique suit le navigateur.",
+      "ariaLabel": "Fuseau horaire principal",
+      "automatic": "Automatique (navigateur)",
+      "search": "Rechercher un fuseau horaire",
+      "noResults": "Aucun fuseau horaire correspondant"
+    },
     "dateFormat": {
       "label": "Format de date",
       "desc": "Format d’affichage des dates dans l’application",
@@ -259,7 +267,10 @@
       "15minBefore": "15 minutes avant",
       "30minBefore": "30 minutes avant",
       "1hourBefore": "1 heure avant",
-      "1dayBefore": "1 jour avant"
+      "1dayBefore": "1 jour avant",
+      "custom": "Personnalisé…",
+      "customAriaLabel": "Valeur personnalisée du rappel par défaut",
+      "customUnitAriaLabel": "Unité du rappel par défaut personnalisé"
     }
   },
   "conflict": {
@@ -494,6 +505,20 @@
       "label": "Alertes sonores",
       "desc": "Émettre un son avant le début des événements",
       "ariaLabel": "Alertes sonores"
+    },
+    "server": "Rappels du serveur",
+    "serverPush": {
+      "desc": "Votre serveur envoie les rappels sous forme de notifications, même lorsque Calino est fermé.",
+      "descOn": "Activé dans ce navigateur.",
+      "descInstallFirst": "Ajoutez Calino à l’écran d’accueil, ouvrez-le depuis cet écran et activez cette option dans cette application.",
+      "turnOn": "Activer",
+      "sendTest": "Envoyer un test",
+      "enabled": "Les rappels du serveur sont activés. Une notification de test est en route.",
+      "failed": "Impossible d’activer les rappels du serveur : {{error}}",
+      "testSent": "Notification de test envoyée.",
+      "testFailed": "Impossible d’envoyer une notification de test : {{error}}",
+      "offer": "Recevoir les rappels de {{name}} même lorsque Calino est fermé ?",
+      "notNow": "Pas maintenant"
     },
     "deviceCalendar": "Calendrier de l’appareil",
     "calendarMirror": {
