@@ -17,12 +17,13 @@ const ymd = `${today.getFullYear()}${String(today.getMonth() + 1).padStart(2, '0
   today.getDate()
 ).padStart(2, '0')}`
 
-const deadline = (uid: string, summary: string, time: string): string[] => [
+// RFC 5545 allows a timed VEVENT with only DTSTART; also cover explicit zero-length DTEND.
+const deadline = (uid: string, summary: string, time: string, endTime?: string): string[] => [
   'BEGIN:VEVENT',
   `UID:${uid}`,
   'DTSTAMP:20260101T000000Z',
   `DTSTART:${ymd}T${time}`,
-  `DTEND:${ymd}T${time}`,
+  ...(endTime ? [`DTEND:${ymd}T${endTime}`] : []),
   `SUMMARY:${summary}`,
   'END:VEVENT',
 ]
@@ -32,7 +33,7 @@ const ICS_FIXTURE = [
   'VERSION:2.0',
   'PRODID:-//Test//EN',
   ...deadline('deadline-1@example.com', 'Deadline one', '235900'),
-  ...deadline('deadline-2@example.com', 'Deadline two', '235900'),
+  ...deadline('deadline-2@example.com', 'Deadline two', '235900', '235900'),
   ...deadline('deadline-3@example.com', 'Deadline noon', '120000'),
   'END:VCALENDAR',
   '',
@@ -86,12 +87,13 @@ test.describe('Zero-duration events on the timeline', () => {
       if (!oneBox || !twoBox) throw new Error('deadline cards are not rendered')
 
       expect(oneBox.height).toBeGreaterThan(15)
+      expect(twoBox.height).toBeGreaterThan(15)
       // Same time, separate columns.
       expect(Math.abs(oneBox.x - twoBox.x)).toBeGreaterThan(10)
       // 23:59 ends above the bottom of the grid rather than past it.
-      expect(oneBox.y + oneBox.height).toBeLessThanOrEqual(
-        await scrollerBottom(page, 'Deadline one')
-      )
+      const bottom = await scrollerBottom(page, 'Deadline one')
+      expect(oneBox.y + oneBox.height).toBeLessThanOrEqual(bottom)
+      expect(twoBox.y + twoBox.height).toBeLessThanOrEqual(bottom)
     })
   }
 })

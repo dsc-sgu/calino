@@ -70,6 +70,7 @@
       "newJournalEntry": "Neuen Journaleintrag erstellen"
     },
     "sidebar": {
+      "reorderCalendar": "{{name}} umordnen",
       "previousMonth": "Vorheriger Monat",
       "nextMonth": "Nächster Monat",
       "calendars": "Kalender",
@@ -100,6 +101,9 @@
       "categories": "Kategorien",
       "useCategoryColors": "Kategoriefarben verwenden",
       "showCalendarName": "{{name}} anzeigen",
+      "isolateCalendar": "Nur diesen Kalender anzeigen",
+      "showAllCalendars": "Alle Kalender anzeigen",
+      "showAll": "Alle anzeigen",
       "changeCalendarColor": "Farbe von {{name}} ändern",
       "colorPickerFor": "Farbauswahl für {{name}}",
       "useColorFor": "{{color}} für {{name}} verwenden",
@@ -111,7 +115,8 @@
       "updateAvailable": "Calino {{version}} ist verfügbar",
       "updateCurrentVersion": "Du verwendest {{version}}",
       "updateDismiss": "Schließen",
-      "updateViewRelease": "Release anzeigen"
+      "updateViewRelease": "Release anzeigen",
+      "calendarSettings": "Kalendereinstellungen"
     }
   },
   "modals": {
@@ -245,6 +250,7 @@
       "removeAttendee": "Entfernen {{name}}",
       "addAttendeePlaceholder": "Hinzufügen attendee email...",
       "addAttendeeAria": "Hinzufügen attendee email",
+      "suggestionsAria": "Vorgeschlagene Teilnehmer",
       "add": "Hinzufügen",
       "conflictWarning_one": "{{count}} attendee has a scheduling conflict at this time.",
       "conflictWarning_other": "{{count}} attendees have scheduling conflicts at this time.",
@@ -309,6 +315,7 @@
       "end": "Ende",
       "endTime": "Ende time",
       "foreignZoneTimes": "{{times}} in {{zone}}",
+      "timezone": "Zeitzone",
       "allDay": "Ganztägig",
       "available": "Verfügbar",
       "showMoreOptions": "Weitere Optionen anzeigen",
@@ -634,6 +641,7 @@
       "enterUrl": "Gib eine Kalender-URL ein.",
       "updateFailedReason": "Aktualisierung nicht möglich: {{reason}}",
       "subscribeFailedReason": "Abonnieren nicht möglich: {{reason}}",
+      "feedBlocked": "Kalender konnte nicht geladen werden. Viele Hosts, darunter Google Kalender, erlauben Browsern nicht, ihre Feeds direkt zu lesen. Gib unten eine Proxy-URL ein und versuche es erneut.",
       "updateFailed": "Das Kalenderabonnement konnte nicht aktualisiert werden.",
       "subscribeFailed": "Der Kalender konnte nicht abonniert werden."
     },
@@ -823,5 +831,10 @@
     "travel": {
       "bar": "{{duration}} Reisezeit"
     }
+  },
+  "rollingPrompt": {
+    "message": "Diese Liste scheint von {{client}} bearbeitet zu werden. Wiederkehrende Aufgaben abschließen, indem das Fälligkeitsdatum auf den nächsten Termin verschoben wird?",
+    "accept": "Rollierende Erledigung verwenden",
+    "dismiss": "Jetzt nicht"
   }
 }

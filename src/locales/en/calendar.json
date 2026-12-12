@@ -70,6 +70,7 @@
       "newJournalEntry": "New journal entry"
     },
     "sidebar": {
+      "reorderCalendar": "Reorder {{name}}",
       "previousMonth": "Previous month",
       "nextMonth": "Next month",
       "calendars": "Calendars",
@@ -100,6 +101,9 @@
       "categories": "Categories",
       "useCategoryColors": "Use category colors",
       "showCalendarName": "Show {{name}}",
+      "isolateCalendar": "Show only this calendar",
+      "showAllCalendars": "Show all calendars",
+      "showAll": "Show all",
       "changeCalendarColor": "Change {{name}} color",
       "colorPickerFor": "Color picker for {{name}}",
       "useColorFor": "Use {{color}} for {{name}}",
@@ -111,7 +115,8 @@
       "updateAvailable": "Calino {{version}} is available",
       "updateCurrentVersion": "You have {{version}}",
       "updateDismiss": "Dismiss",
-      "updateViewRelease": "View release"
+      "updateViewRelease": "View release",
+      "calendarSettings": "Settings"
     }
   },
   "surface": {
@@ -357,6 +362,7 @@
       "removeAttendee": "Remove {{name}}",
       "addAttendeePlaceholder": "Add attendee email...",
       "addAttendeeAria": "Add attendee email",
+      "suggestionsAria": "Suggested attendees",
       "add": "Add",
       "conflictWarning_one": "{{count}} attendee has a scheduling conflict at this time.",
       "conflictWarning_other": "{{count}} attendees have scheduling conflicts at this time.",
@@ -421,6 +427,7 @@
       "end": "End",
       "endTime": "End time",
       "foreignZoneTimes": "{{times}} in {{zone}}",
+      "timezone": "Time zone",
       "allDay": "All day",
       "available": "Available",
       "showMoreOptions": "Show more options",
@@ -634,6 +641,7 @@
       "enterUrl": "Enter a calendar URL.",
       "updateFailedReason": "Couldn't update: {{reason}}",
       "subscribeFailedReason": "Couldn't subscribe: {{reason}}",
+      "feedBlocked": "Couldn't load this calendar. Many hosts, Google Calendar included, don't let browsers read their feeds directly. Add a proxy URL below and try again.",
       "updateFailed": "Failed to update calendar subscription.",
       "subscribeFailed": "Failed to subscribe to calendar."
     },
@@ -823,5 +831,10 @@
     "travel": {
       "bar": "{{duration}} travel"
     }
+  },
+  "rollingPrompt": {
+    "message": "This list looks like it is edited by {{client}}. Complete recurring tasks by moving the due date forward?",
+    "accept": "Use rolling completion",
+    "dismiss": "Not now"
   }
 }

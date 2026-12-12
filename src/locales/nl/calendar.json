@@ -70,6 +70,7 @@
       "newJournalEntry": "Nieuwe dagboeknotitie"
     },
     "sidebar": {
+      "reorderCalendar": "{{name}} verplaatsen",
       "previousMonth": "Vorige maand",
       "nextMonth": "Volgende maand",
       "calendars": "Agenda’s",
@@ -100,6 +101,9 @@
       "categories": "Categorieën",
       "useCategoryColors": "Categoriekleuren gebruiken",
       "showCalendarName": "{{name}} tonen",
+      "isolateCalendar": "Alleen deze agenda tonen",
+      "showAllCalendars": "Alle agenda’s tonen",
+      "showAll": "Alles tonen",
       "changeCalendarColor": "Kleur van {{name}} wijzigen",
       "colorPickerFor": "Kleurkiezer voor {{name}}",
       "useColorFor": "{{color}} gebruiken voor {{name}}",
@@ -111,7 +115,8 @@
       "updateAvailable": "Calino {{version}} is beschikbaar",
       "updateCurrentVersion": "Je gebruikt {{version}}",
       "updateDismiss": "Sluiten",
-      "updateViewRelease": "Release bekijken"
+      "updateViewRelease": "Release bekijken",
+      "calendarSettings": "Agenda-instellingen"
     }
   },
   "surface": {
@@ -357,6 +362,7 @@
       "removeAttendee": "{{name}} verwijderen",
       "addAttendeePlaceholder": "E-mailadres van deelnemer toevoegen…",
       "addAttendeeAria": "E-mailadres van deelnemer toevoegen",
+      "suggestionsAria": "Voorgestelde deelnemers",
       "add": "Toevoegen",
       "conflictWarning_one": "{{count}} deelnemer heeft op dit tijdstip een planningsconflict.",
       "conflictWarning_other": "{{count}} deelnemers hebben op dit tijdstip planningsconflicten.",
@@ -421,6 +427,7 @@
       "end": "Einde",
       "endTime": "Eindtijd",
       "foreignZoneTimes": "{{times}} in {{zone}}",
+      "timezone": "Tijdzone",
       "allDay": "Hele dag",
       "available": "Beschikbaar",
       "showMoreOptions": "Meer opties tonen",
@@ -634,6 +641,7 @@
       "enterUrl": "Voer een agenda-URL in.",
       "updateFailedReason": "Bijwerken mislukt: {{reason}}",
       "subscribeFailedReason": "Abonneren mislukt: {{reason}}",
+      "feedBlocked": "Kan de agenda niet laden. Veel hosts, waaronder Google Agenda, staan niet toe dat browsers hun feeds rechtstreeks lezen. Vul hieronder een proxy-URL in en probeer het opnieuw.",
       "updateFailed": "Agenda-abonnement bijwerken mislukt.",
       "subscribeFailed": "Abonneren op agenda mislukt."
     },
@@ -823,5 +831,10 @@
     "travel": {
       "bar": "{{duration}} reistijd"
     }
+  },
+  "rollingPrompt": {
+    "message": "Deze lijst lijkt bewerkt te zijn door {{client}}. Terugkerende taken voltooien door de vervaldatum vooruit te schuiven?",
+    "accept": "Gebruik doorschuivende voltooiing",
+    "dismiss": "Nu niet"
   }
 }

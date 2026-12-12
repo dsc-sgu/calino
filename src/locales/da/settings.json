@@ -156,6 +156,10 @@
     "overdueTaskBadge": {
       "label": "Mærke for forfaldne opgaver",
       "desc": "Vis et mærke på appikonet for forfaldne opgaver"
+    },
+    "rollingTaskCompletion": {
+      "label": "Rullende fuldførelse til mobilsynkronisering",
+      "desc": "Flyt en gentagen opgave til næste dato og gem hver fuldført gentagelse som sin egen opgave. Kræves for tovejssynkronisering med DAVx⁵/OpenTasks, Tasks.org og Apple Reminders."
     }
   },
   "calendar": {
@@ -806,6 +810,19 @@
       "body": "Hvis du har spørgsmål om denne privatlivspolitik, bedes du kontakte:"
     }
   },
+  "hostedConfigSignIn": {
+    "title": "Opret forbindelse til den hostede konfiguration",
+    "description": "Log ind for at hente denne instans’ delte konfiguration.",
+    "username": "Brugernavn",
+    "password": "Adgangskode til login",
+    "skip": "Fortsæt uden",
+    "signIn": "Log ind",
+    "signingIn": "Logger ind…",
+    "unauthorized": "Brugernavnet eller adgangskoden er forkert.",
+    "unavailable": "Kunne ikke hente den hostede konfiguration. Prøv igen.",
+    "insecure": "Åbn denne instans via HTTPS for at logge ind.",
+    "otherProfile": "Denne browserprofil indeholder allerede Calino-data eller tilhører en anden bruger. Åbn Calino i en separat browserprofil."
+  },
   "masterPassword": {
     "overlayAriaLabel": "Lås CalDAV-konti op",
     "title": "Lås CalDAV-konti op",
@@ -908,6 +925,11 @@
       "done": "Færdig →",
       "passwordsMismatch": "Adgangskoderne er ikke ens.",
       "passwordTooShort": "Adgangskoden skal være mindst 6 tegn.",
+      "quickStartHint": "Med Docker til én bruger låser denne adgangskode også den krypterede konfiguration op.",
+      "quickStartDownload": "Download Compose-fil",
+      "quickPasswordTooShort": "Brug mindst 12 tegn til adgangskoden til Docker-login.",
+      "quickStartRun": "Læg <code>compose.yaml</code> i sin egen mappe, og kør <code>docker compose up -d</code> der.",
+      "quickStartOpen": "Åbn <code>http://localhost:8080</code> på Docker-værten, og log ind med den valgte adgangskode.",
       "encryptionFailed": "Kryptering mislykkedes."
     },
     "categories": {

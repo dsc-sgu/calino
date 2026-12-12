@@ -70,6 +70,7 @@
       "newJournalEntry": "Nouvelle entrée de journal"
     },
     "sidebar": {
+      "reorderCalendar": "Réorganiser {{name}}",
       "previousMonth": "Mois précédent",
       "nextMonth": "Mois suivant",
       "calendars": "Calendriers",
@@ -100,6 +101,9 @@
       "categories": "Catégories",
       "useCategoryColors": "Utiliser les couleurs des catégories",
       "showCalendarName": "Afficher {{name}}",
+      "isolateCalendar": "Afficher uniquement ce calendrier",
+      "showAllCalendars": "Afficher tous les calendriers",
+      "showAll": "Tout afficher",
       "changeCalendarColor": "Changer la couleur de {{name}}",
       "colorPickerFor": "Sélecteur de couleur pour {{name}}",
       "useColorFor": "Utiliser {{color}} pour {{name}}",
@@ -111,7 +115,8 @@
       "updateAvailable": "Calino {{version}} est disponible",
       "updateCurrentVersion": "Votre version : {{version}}",
       "updateDismiss": "Ignorer",
-      "updateViewRelease": "Voir la version"
+      "updateViewRelease": "Voir la version",
+      "calendarSettings": "Paramètres de l'agenda"
     }
   },
   "surface": {
@@ -357,6 +362,7 @@
       "removeAttendee": "Retirer {{name}}",
       "addAttendeePlaceholder": "Ajouter l’adresse e-mail d’un participant…",
       "addAttendeeAria": "Ajouter l’adresse e-mail d’un participant",
+      "suggestionsAria": "Participants suggérés",
       "add": "Ajouter",
       "conflictWarning_one": "{{count}} participant a un conflit d’horaire à ce moment-là.",
       "conflictWarning_other": "{{count}} participants ont un conflit d’horaire à ce moment-là.",
@@ -421,6 +427,7 @@
       "end": "Fin",
       "endTime": "Heure de fin",
       "foreignZoneTimes": "{{times}} dans {{zone}}",
+      "timezone": "Fuseau horaire",
       "allDay": "Toute la journée",
       "available": "Disponible",
       "showMoreOptions": "Afficher plus d’options",
@@ -634,6 +641,7 @@
       "enterUrl": "Saisissez l’URL d’un agenda.",
       "updateFailedReason": "Mise à jour impossible : {{reason}}",
       "subscribeFailedReason": "Abonnement impossible : {{reason}}",
+      "feedBlocked": "Impossible de charger l’agenda. Beaucoup d’hôtes, dont Google Agenda, n’autorisent pas les navigateurs à lire leurs flux directement. Ajoutez une URL de proxy ci-dessous et réessayez.",
       "updateFailed": "Impossible de mettre à jour l’abonnement à l’agenda.",
       "subscribeFailed": "Impossible de s’abonner à l’agenda."
     },
@@ -823,5 +831,10 @@
     "travel": {
       "bar": "{{duration}} de trajet"
     }
+  },
+  "rollingPrompt": {
+    "message": "Cette liste semble être éditée par {{client}}. Terminer les tâches récurrentes en reportant la date d'échéance à la prochaine occurrence ?",
+    "accept": "Utiliser l'achèvement glissant",
+    "dismiss": "Pas maintenant"
   }
 }
