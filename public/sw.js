@@ -19,14 +19,21 @@ const STATIC_ASSETS = [
 // installed app could open to nothing offline.
 async function precache(cache) {
   await Promise.all(STATIC_ASSETS.map((url) => cache.add(url).catch(() => {})))
-  const response = await fetch('/', { cache: 'reload' })
+  const response = await fetch(scope.href, { cache: 'reload' })
   if (!response.ok) return
-  await cache.put('/', response.clone())
+  await cache.put(scope.href, response.clone())
   // Without a build (a development worker) the page's own files still get in.
   const html = await response.text()
   const fromHtml = [...html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)].map((match) => match[1])
   const assets = BUILD_ASSETS.length ? BUILD_ASSETS : fromHtml
-  await Promise.all(assets.map((url) => cache.add(url).catch(() => {})))
+  await Promise.all(
+    assets.map((url) => {
+      const relative = url.startsWith(scope.pathname)
+        ? url.slice(scope.pathname.length)
+        : url.replace(/^\/+/, '')
+      return cache.add(new URL(relative, scope).href).catch(() => {})
+    })
+  )
 }
 
 self.addEventListener('install', (event) => {
@@ -60,6 +67,13 @@ self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return
 
   const { request } = event
+
+  if (
+    !request.url.startsWith(scope.href) ||
+    new URL(request.url).pathname.endsWith('/calino.config.json')
+  ) {
+    return
+  }
 
   // Network-first for navigation requests (HTML shell) so users always
   // see the latest app version. Falls back to cache when offline.

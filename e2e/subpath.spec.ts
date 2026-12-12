@@ -76,6 +76,16 @@ test('subpath deployments sign in and cache assets within their service worker s
     expect(cachedUrls).toContain('/cal/manifest.json')
     expect(cachedUrls).not.toContain('/cal/calino.config.json')
     expect(cachedUrls.every((url) => url.startsWith('/cal/'))).toBe(true)
+
+    // A cold launch may use a query string never seen by the worker. Verify the
+    // cached shell and precached chunks still boot when the network is gone.
+    await page.context().setOffline(true)
+    try {
+      await page.goto(new URL('month?date=2030-01-02', entry).href)
+      await expect(page).toHaveTitle(/Calino/)
+    } finally {
+      await page.context().setOffline(false)
+    }
   } finally {
     await server.close()
   }
