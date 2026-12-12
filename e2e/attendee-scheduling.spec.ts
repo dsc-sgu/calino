@@ -141,6 +141,11 @@ test.describe('attendees and scheduling', () => {
     await page.locator('[data-component="event-advanced-toggle"]').click()
 
     const attendeeInput = page.getByLabel('Add attendee email')
+    const first = page.getByText('guest0@example.org', { exact: true }).last()
+    const field = (await attendeeInput.boundingBox())!
+    expect(field.y + field.height).toBeLessThanOrEqual((await first.boundingBox())!.y)
+    const list = page.locator('[data-component="attendee-list"]')
+    expect(await list.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true)
     await attendeeInput.fill('stranger@elsewhere.test')
     await attendeeInput.press('Enter')
 
