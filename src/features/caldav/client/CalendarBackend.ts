@@ -1,6 +1,7 @@
 import type {
   CalDAVCalendar,
   CalendarProtocol,
+  CalendarOwner,
   CalendarUser,
   CreateCalendarOptions,
   ServerSubscription,
@@ -13,12 +14,12 @@ export type { CalendarProtocol }
 
 /**
  * Where a write landed. `data` is the text the server stored, when it was read
- * back because the server did not keep the bytes it was sent.
+ * back. A null body means the PUT succeeded but its representation is unknown.
  */
 export interface WrittenEvent {
   url: string
   etag: string
-  data?: string
+  data?: string | null
 }
 
 /**
@@ -65,11 +66,11 @@ export interface CalendarBackend {
     includeAllEvents?: boolean
   ): Promise<FetchEventsResult>
   fetchResourceByHref(href: string): Promise<{ url: string; data: string; etag?: string } | null>
-  createEvent(
+  readCalendarObject?(
     calendarUrl: string,
-    iCalString: string,
-    filename: string
-  ): Promise<WrittenEvent>
+    href: string
+  ): Promise<{ etag: string; data: string } | null>
+  createEvent(calendarUrl: string, iCalString: string, filename: string): Promise<WrittenEvent>
   fetchEtag(eventUrl: string): Promise<string>
   updateEvent(
     calendarUrl: string,
@@ -104,6 +105,13 @@ export interface CalendarBackend {
    * caller can ask again later. Optional: JMAP has no principal.
    */
   fetchCalendarUser?(): Promise<CalendarUser | null>
+  /**
+   * Owners of the calendars others share with the user (DAV:owner → their
+   * principal's address). Throws when the listing fails. Optional: the JMAP
+   * backend lists the calendars of the user's own account only, so it has no
+   * shared calendar to name an owner for.
+   */
+  fetchCalendarOwners?(): Promise<CalendarOwner[]>
   supportsScheduling(url?: string): Promise<boolean>
   queryFreeBusy(calendarUrl: string, start: Date, end: Date): Promise<FreeBusyPeriod[] | null>
   queryAttendeeFreeBusy(

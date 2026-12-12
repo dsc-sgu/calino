@@ -1,5 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { runDiagnostics, formatReportForClipboard, type CheckId } from '../diagnostics'
+import {
+  runDiagnostics,
+  formatReportForClipboard,
+  pickWriteTestCollection,
+  type CheckId,
+} from '../diagnostics'
 
 const BASE = 'https://dav.example.com'
 
@@ -74,6 +79,40 @@ describe('runDiagnostics', () => {
     expect(statusOf(report.checks, 'auth')).toBe('pass')
     expect(statusOf(report.checks, 'dav-class')).toBe('pass')
     expect(statusOf(report.checks, 'expose-etag')).toBe('pass')
+  })
+
+  it('does not require MKCALENDAR in Allow (SabreDAV omits it on existing URLs)', async () => {
+    // Allow header Davis sends for its /dav root.
+    stubFetch({
+      OPTIONS: {
+        status: 200,
+        headers: {
+          DAV: '1, 3, calendar-access',
+          Allow: 'OPTIONS, GET, HEAD, DELETE, PROPFIND, PUT, PROPPATCH, COPY, MOVE, REPORT',
+        },
+      },
+      GET: { status: 200, headers: { ETag: '"abc"' }, body: 'BEGIN:VCALENDAR' },
+    })
+
+    const report = await runDiagnostics(OPTS)
+
+    expect(statusOf(report.checks, 'allow-methods')).toBe('pass')
+  })
+
+  it('still warns when Allow lacks a method Calino uses', async () => {
+    stubFetch({
+      OPTIONS: {
+        status: 200,
+        headers: { DAV: '1, 3, calendar-access', Allow: 'OPTIONS, GET, PROPFIND, PUT, DELETE' },
+      },
+      GET: { status: 200, headers: { ETag: '"abc"' }, body: 'BEGIN:VCALENDAR' },
+    })
+
+    const report = await runDiagnostics(OPTS)
+
+    const methods = report.checks.find((c) => c.id === 'allow-methods')!
+    expect(methods.status).toBe('warn')
+    expect(methods.detail).toContain('REPORT, PROPPATCH')
   })
 
   it('blames the preflight when the server is up but PROPFIND throws', async () => {
@@ -162,7 +201,7 @@ describe('runDiagnostics', () => {
         {
           '/teelur/': { status: 403 },
           '/teelur/cal/a1.ics': { status: 200, headers: { ETag: '"abc"' } },
-        },
+        }
       )
 
       const report = await runDiagnostics(OPTS)
@@ -187,10 +226,86 @@ describe('runDiagnostics', () => {
       expect(report.summary).not.toBe('degraded')
     })
 
-    it('still warns when a listed collection answers 200 without an exposed ETag', async () => {
-      // Servers that serve a body for a collection GET keep the old behaviour.
-      stubByPath(listing(collection('/'), collection('/cal/')), {
-        '/cal/': { status: 200, body: 'x' },
+    describe('following discovery from a folder-only root', () => {
+      /** A SabreDAV-shaped tree: PROPFINDs answered by URL and requested property. */
+      function stubSabreTree(eventHeaders: Record<string, string>) {
+        const calendarList = listing(
+          collection('/calendars/me/'),
+          '<d:response><d:href>/calendars/me/work/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/><c:calendar/></d:resourcetype></d:prop></d:propstat></d:response>'
+        )
+        vi.stubGlobal(
+          'fetch',
+          vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+            const path = new URL(String(url)).pathname
+            const body = String(init?.body ?? '')
+            if ((init?.method ?? 'GET') === 'GET') {
+              return path.endsWith('.ics')
+                ? new Response('BEGIN:VCALENDAR', { status: 200, headers: eventHeaders })
+                : new Response('<html></html>', { status: 200 })
+            }
+            if (body.includes('current-user-principal'))
+              return new Response(
+                listing(
+                  '<d:response><d:href>/</d:href><d:propstat><d:prop><d:current-user-principal><d:href>/principals/me/</d:href></d:current-user-principal></d:prop></d:propstat></d:response>'
+                ),
+                { status: 207 }
+              )
+            if (body.includes('calendar-home-set'))
+              return new Response(
+                listing(
+                  '<d:response><d:href>/principals/me/</d:href><d:propstat><d:prop><c:calendar-home-set><d:href>/calendars/me/</d:href></c:calendar-home-set></d:prop></d:propstat></d:response>'
+                ),
+                { status: 207 }
+              )
+            if (path === '/calendars/me/') return new Response(calendarList, { status: 207 })
+            if (path === '/calendars/me/work/')
+              return new Response(
+                listing(collection('/calendars/me/work/'), item('/calendars/me/work/a.ics')),
+                {
+                  status: 207,
+                }
+              )
+            return new Response(
+              listing(collection('/'), collection('/principals/'), collection('/calendars/')),
+              {
+                status: 207,
+              }
+            )
+          })
+        )
+      }
+
+      it('passes when an event found through the calendar home exposes its ETag', async () => {
+        stubSabreTree({ ETag: '"e1"' })
+        const report = await runDiagnostics(OPTS)
+        expect(statusOf(report.checks, 'expose-etag')).toBe('pass')
+      })
+
+      it('warns when that event does not expose its ETag', async () => {
+        stubSabreTree({})
+        const report = await runDiagnostics(OPTS)
+        expect(statusOf(report.checks, 'expose-etag')).toBe('warn')
+      })
+    })
+
+    it('is inconclusive when only a collection answers 200 without an ETag (SabreDAV root)', async () => {
+      // SabreDAV sends no ETag for a collection at all, so a missing header
+      // there says nothing about Access-Control-Expose-Headers.
+      stubByPath(listing(collection('/'), collection('/principals/'), collection('/calendars/')), {
+        '/principals/': { status: 200, body: '<html></html>' },
+      })
+
+      const report = await runDiagnostics(OPTS)
+
+      const etag = report.checks.find((c) => c.id === 'expose-etag')!
+      expect(etag.status).toBe('unknown')
+      expect(etag.fix).toBeUndefined()
+      expect(report.summary).not.toBe('degraded')
+    })
+
+    it('still warns when a real resource answers without a readable ETag', async () => {
+      stubByPath(listing(collection('/'), collection('/cal/'), item('/cal/a.ics')), {
+        '/cal/a.ics': { status: 200, body: 'BEGIN:VCALENDAR' },
       })
 
       const report = await runDiagnostics(OPTS)
@@ -212,9 +327,9 @@ describe('runDiagnostics', () => {
       stubByPath(
         listing(
           collection('/'),
-          '<d:response><d:href>/e.ics</d:href><d:propstat><d:prop><d:getetag>"x"</d:getetag></d:prop></d:propstat></d:response>',
+          '<d:response><d:href>/e.ics</d:href><d:propstat><d:prop><d:getetag>"x"</d:getetag></d:prop></d:propstat></d:response>'
         ),
-        { '/e.ics': { status: 200, headers: { ETag: '"x"' } } },
+        { '/e.ics': { status: 200, headers: { ETag: '"x"' } } }
       )
 
       const report = await runDiagnostics(OPTS)
@@ -318,6 +433,35 @@ describe('runDiagnostics', () => {
       fetchMock.mock.calls.some(([, init]) => (init as RequestInit | undefined)?.method === 'PUT')
     ).toBe(false)
     expect(report.summary).not.toBe('broken')
+  })
+
+  it('at a principal, writes to the given calendar instead and names it', async () => {
+    const principal = `<?xml version="1.0"?>
+<d:multistatus xmlns:d="DAV:">
+  <d:response><d:href>/ivan/</d:href><d:propstat><d:prop><d:resourcetype><d:principal/><d:collection/></d:resourcetype></d:prop></d:propstat></d:response>
+</d:multistatus>`
+    const fetchMock = stubFetch({
+      PROPFIND: { status: 207, body: principal },
+      GET: { status: 200, headers: { ETag: '"a"' } },
+      PUT: { status: 201, headers: { ETag: '"new"' }, body: '' },
+      DELETE: { status: 204, body: '' },
+    })
+
+    const report = await runDiagnostics({
+      ...OPTS,
+      includeWriteTest: true,
+      writeTestCollection: { url: 'https://dav.example.com/ivan/personal/', name: 'Personal' },
+    })
+
+    const write = report.checks.find((c) => c.id === 'write-roundtrip')!
+    expect(write.status).toBe('pass')
+    expect(write.detail).toContain('“Personal”')
+    const methodAt = (method: string) =>
+      fetchMock.mock.calls
+        .filter(([, init]) => (init as RequestInit | undefined)?.method === method)
+        .map(([url]) => new URL(String(url)).pathname)
+    expect(methodAt('PUT')[0]).toMatch(/^\/ivan\/personal\/calino-diagnostics-.*\.ics$/)
+    expect(methodAt('DELETE')).toEqual(methodAt('PUT'))
   })
 
   it('retries the base URL when discovery lands past the DAV endpoint', async () => {
@@ -621,5 +765,35 @@ describe('JMAP diagnostics', () => {
     const dav = await runDiagnostics({ ...OPTS, protocol: 'auto' })
     expect(dav.kind).toBe('caldav')
     expect(dav.checks.some((c) => c.id === 'dav-class')).toBe(true)
+  })
+})
+
+describe('pickWriteTestCollection', () => {
+  const cal = (name: string, extra: Record<string, unknown> = {}) => ({
+    url: `https://dav.example.com/cal/${name.toLowerCase()}/`,
+    name,
+    ...extra,
+  })
+
+  it("prefers the account's default calendar", () => {
+    expect(pickWriteTestCollection([cal('Work'), cal('Home', { isDefault: true })])?.name).toBe(
+      'Home'
+    )
+  })
+
+  it('skips calendars it must not or cannot write to', () => {
+    const picked = pickWriteTestCollection([
+      cal('Calino Settings', { isDefault: true }),
+      cal('Holidays', { readOnly: true }),
+      cal('Shared', { isSubscribed: true }),
+      cal('Tasks', { supportedComponents: ['VTODO'] }),
+      cal('Personal', { supportedComponents: ['VEVENT', 'VTODO'] }),
+    ])
+    expect(picked).toEqual({ url: 'https://dav.example.com/cal/personal/', name: 'Personal' })
+  })
+
+  it('returns nothing when no calendar qualifies', () => {
+    expect(pickWriteTestCollection([cal('Holidays', { readOnly: true })])).toBeUndefined()
+    expect(pickWriteTestCollection([])).toBeUndefined()
   })
 })

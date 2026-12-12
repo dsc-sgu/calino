@@ -25,9 +25,16 @@ import {
   getISOWeek,
   addWeeks,
   addDays,
-  differenceInCalendarDays,
 } from 'date-fns'
-import { pad2, toLocalDateString, toEventInstant, formatDisplayDate } from '@/lib/datetime'
+import {
+  allDayKey,
+  daysBetween,
+  formatDisplayDate,
+  pad2,
+  shiftAllDayValue,
+  toEventInstant,
+  toLocalDateString,
+} from '@/lib/datetime'
 import {
   homeDayKey,
   homeMinutes,
@@ -1112,16 +1119,12 @@ export function WeekView({ dayCount = 7 }: { dayCount?: number } = {}): JSX.Elem
         }
       } else if (originalEvent.isAllDay) {
         const [, grabbedDay] = String(active.id).split('::')
-        const days = differenceInCalendarDays(
-          parseISO(dayStr),
-          parseISO(grabbedDay ?? originalEvent.start)
-        )
+        const days = daysBetween(grabbedDay ?? allDayKey(originalEvent.start), dayStr)
         if (days === 0) return
-        // Shift the date part only: all-day stamps are `yyyy-MM-dd`, optionally
-        // followed by a wall-clock time that must stay as it is.
-        const shift = (stamp: string): string =>
-          format(addDays(parseISO(stamp.slice(0, 10)), days), 'yyyy-MM-dd') + stamp.slice(10)
-        allDayUpdates = { start: shift(originalEvent.start), end: shift(originalEvent.end) }
+        allDayUpdates = {
+          start: shiftAllDayValue(originalEvent.start, days),
+          end: shiftAllDayValue(originalEvent.end, days),
+        }
       } else {
         allDayUpdates = {
           start: `${dayStr}T00:00:00`,

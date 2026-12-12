@@ -159,6 +159,7 @@ export interface CalendarEvent {
   attendees?: CalendarAttendee[]
   /** RFC 5545 §3.8.4.3 ORGANIZER property. */
   organizer?: CalendarOrganizer
+  clientProdid?: string
 }
 
 export type CalendarSource = 'local' | 'caldav' | 'webcal'
@@ -182,6 +183,10 @@ export interface Calendar {
   // in. Any other calendar: false, set from the sidebar, silences its
   // reminders and the server's push of them; absent means they fire.
   notifyReminders?: boolean
+  // Task completion mode for recurring tasks in this calendar.
+  taskCompletionMode?: 'override' | 'rolling'
+  // Whether the prompt to switch to rolling completion has been dismissed.
+  rollingPromptDismissed?: boolean
 }
 
 export type ViewType =
@@ -195,6 +200,12 @@ export interface CalendarState {
   categories: Category[]
   autoCategoryRules: AutoCategoryRule[]
   selectedCategoryIds: string[]
+  /**
+   * Per-calendar visibility captured when the user isolated one calendar
+   * ("Show only this calendar"), restored by `restoreCalendarVisibility`.
+   * `null` while nothing is isolated. Persisted.
+   */
+  calendarVisibilitySnapshot: Record<string, boolean> | null
   currentDate: string
   currentView: ViewType
   selectedEventId: string | null
@@ -248,6 +259,72 @@ export interface TaskOccurrencePlan {
 }
 
 /**
+ * R2.8 — How a recurring task records a completed occurrence on the wire.
+ *
+ * `override` (default) is the RFC 5545 shape Thunderbird writes: the master
+ * keeps its RRULE untouched and a completed copy with the same UID and a
+ * RECURRENCE-ID is appended to the same calendar object resource.
+ *
+ * `rolling` is the opt-in shape every mainstream mobile client can read: the
+ * master's DTSTART/DUE advance to the next open occurrence, and every
+ * completed occurrence is written as its own single-VTODO resource under a new
+ * UID. DAVx⁵/OpenTasks, Tasks.org's built-in CalDAV, and Apple Reminders only
+ * understand this one; they drop or reject RECURRENCE-ID overrides.
+ */
+export type TaskCompletionMode = 'override' | 'rolling'
+
+/**
+ * R2.8 — The write plan for completing one occurrence of a recurring task in
+ * rolling mode. Shaped to be passed straight to
+ * `saveRollingTaskCompletion(calendarId, plan)`.
+ *
+ * A discriminated union rather than optional fields: "the series rolled and a
+ * copy is due", "the series ended on this occurrence", "this click is stale —
+ * do nothing", and "leave it to the override path" are four different writes,
+ * and letting a caller read the wrong one is how a duplicate completed task
+ * gets created.
+ */
+export interface RollingRollPlan {
+  kind: 'roll'
+  /**
+   * The master to write: re-anchored onto the next open occurrence.
+   */
+  master: CalendarEvent
+  /** Standalone COMPLETED copy (new UID, no RRULE/EXDATE/RECURRENCE-ID). */
+  completedCopy: CalendarEvent
+  /**
+   * IDs of every legacy RECURRENCE-ID override this write drops from the
+   * master's resource: the one folded into the copy, plus any converted below.
+   */
+  removedOverrideIds: string[]
+  /**
+   * Other legacy overrides from the master's resource, each rewritten as a
+   * standalone task under its own new UID with its status unchanged. They are
+   * written as new resources next to the copy.
+   */
+  convertedOverrides: CalendarEvent[]
+}
+
+export interface RollingFinalPlan {
+  kind: 'final'
+  /** The master itself, marked COMPLETED on the series' last occurrence. */
+  master: CalendarEvent
+  removedOverrideIds: string[]
+  /** As on {@link RollingRollPlan}. */
+  convertedOverrides: CalendarEvent[]
+}
+
+/** The plans that actually write something. */
+export type RollingWritePlan = RollingRollPlan | RollingFinalPlan
+
+export type RollingTaskCompletionPlan =
+  | RollingWritePlan
+  /** The clicked occurrence is already behind the master — a stale click, not a completion. */
+  | { kind: 'noop' }
+  /** This occurrence must keep the RECURRENCE-ID shape (see the planner). */
+  | { kind: 'fallback' }
+
+/**
  * A complete event/category reconciliation applied as one store transaction.
  * Event IDs are upserted in input order (the last occurrence wins), while
  * deletions are applied first so an upsert for the same ID wins deterministically.
@@ -263,6 +340,10 @@ export interface CalendarActions {
   applyEventChanges: (changes: CalendarEventChanges) => void
   updateEvent: (id: string, updates: Partial<CalendarEvent>) => void
   completeTask: (id: string, completed: boolean) => CalendarEvent[]
+  completeTaskOccurrenceRolling: (
+    masterId: string,
+    occurrenceStart: string
+  ) => RollingTaskCompletionPlan | null
   completeTaskOccurrence: (
     masterId: string,
     occurrenceStart: string,
@@ -284,9 +365,23 @@ export interface CalendarActions {
    */
   bumpVersion: () => void
   addCalendar: (calendar: Calendar) => void
+  reorderCalendar: (id: string, overId: string) => void
   updateCalendar: (id: string, updates: Partial<Calendar>) => void
+  getCalendar: (id: string) => Calendar | undefined
   deleteCalendar: (id: string) => void
   toggleCalendarVisibility: (id: string) => void
+  /**
+   * Show only `id` and hide every other calendar. The first isolation saves
+   * the current visibility to `calendarVisibilitySnapshot`; isolating another
+   * calendar while one is already isolated keeps that original snapshot.
+   */
+  isolateCalendar: (id: string) => void
+  /**
+   * Put back the visibility saved by `isolateCalendar` and clear the snapshot.
+   * Calendars added since keep their current visibility; deleted ones are
+   * ignored. No-op when nothing is isolated.
+   */
+  restoreCalendarVisibility: () => void
   setDefaultCalendar: (id: string) => void
   addCategory: (category: Category) => void
   updateCategory: (id: string, updates: Partial<Category>) => void

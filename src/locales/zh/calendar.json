@@ -70,6 +70,7 @@
       "newJournalEntry": "新建日记"
     },
     "sidebar": {
+      "reorderCalendar": "重新排序 {{name}}",
       "previousMonth": "上个月",
       "nextMonth": "下个月",
       "calendars": "日历",
@@ -100,6 +101,9 @@
       "categories": "分类",
       "useCategoryColors": "使用分类颜色",
       "showCalendarName": "显示 {{name}}",
+      "isolateCalendar": "仅显示此日历",
+      "showAllCalendars": "显示所有日历",
+      "showAll": "显示全部",
       "changeCalendarColor": "更改 {{name}} 的颜色",
       "colorPickerFor": "{{name}} 的颜色选择器",
       "useColorFor": "为 {{name}} 使用 {{color}}",
@@ -111,7 +115,8 @@
       "updateAvailable": "Calino {{version}} 已发布",
       "updateCurrentVersion": "当前版本 {{version}}",
       "updateDismiss": "忽略",
-      "updateViewRelease": "查看版本说明"
+      "updateViewRelease": "查看版本说明",
+      "calendarSettings": "日历设置"
     }
   },
   "surface": {
@@ -357,6 +362,7 @@
       "removeAttendee": "移除 {{name}}",
       "addAttendeePlaceholder": "添加参与者邮箱…",
       "addAttendeeAria": "添加参与者邮箱",
+      "suggestionsAria": "推荐的参与者",
       "add": "添加",
       "conflictWarning_one": "{{count}} 位参与者此时有日程冲突。",
       "conflictWarning_other": "{{count}} 位参与者此时有日程冲突。",
@@ -421,6 +427,7 @@
       "end": "结束",
       "endTime": "结束时间",
       "foreignZoneTimes": "{{times}}（{{zone}} 时间）",
+      "timezone": "时区",
       "allDay": "全天",
       "available": "空闲",
       "showMoreOptions": "显示更多选项",
@@ -634,6 +641,7 @@
       "enterUrl": "请输入日历地址。",
       "updateFailedReason": "无法更新：{{reason}}",
       "subscribeFailedReason": "无法订阅：{{reason}}",
+      "feedBlocked": "无法加载此日历。许多主机（包括 Google 日历）不允许浏览器直接读取其订阅源。请在下方填写代理 URL 后重试。",
       "updateFailed": "更新日历订阅失败。",
       "subscribeFailed": "订阅日历失败。"
     },
@@ -823,5 +831,10 @@
     "travel": {
       "bar": "路程 {{duration}}"
     }
+  },
+  "rollingPrompt": {
+    "message": "此列表似乎由 {{client}} 编辑。完成定期任务时，将截止日期顺延到下一次？",
+    "accept": "使用滚动完成",
+    "dismiss": "暂不"
   }
 }

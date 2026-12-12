@@ -70,6 +70,7 @@
       "newJournalEntry": "Nyt dagbogsindlæg"
     },
     "sidebar": {
+      "reorderCalendar": "Flyt {{name}}",
       "previousMonth": "Forrige måned",
       "nextMonth": "Næste måned",
       "calendars": "Kalendere",
@@ -100,6 +101,9 @@
       "categories": "Kategorier",
       "useCategoryColors": "Brug kategorifarver",
       "showCalendarName": "Vis {{name}}",
+      "isolateCalendar": "Vis kun denne kalender",
+      "showAllCalendars": "Vis alle kalendere",
+      "showAll": "Vis alle",
       "changeCalendarColor": "Skift {{name}} farve",
       "colorPickerFor": "Farvevælger for {{name}}",
       "useColorFor": "Brug {{color}} til {{name}}",
@@ -111,7 +115,8 @@
       "updateAvailable": "Calino {{version}} er tilgængelig",
       "updateCurrentVersion": "Du har {{version}}",
       "updateDismiss": "Luk",
-      "updateViewRelease": "Se udgivelse"
+      "updateViewRelease": "Se udgivelse",
+      "calendarSettings": "Kalenderindstillinger"
     }
   },
   "modals": {
@@ -245,6 +250,7 @@
       "removeAttendee": "Fjern {{name}}",
       "addAttendeePlaceholder": "Tilføj deltagerens e-mail...",
       "addAttendeeAria": "Tilføj deltagerens e-mail",
+      "suggestionsAria": "Foreslåede deltagere",
       "add": "Tilføj",
       "conflictWarning_one": "{{count}} deltager har en planlægningskonflikt på dette tidspunkt.",
       "conflictWarning_other": "{{count}} deltagere har planlægningskonflikter på dette tidspunkt.",
@@ -309,6 +315,7 @@
       "end": "Slut",
       "endTime": "Sluttidspunkt",
       "foreignZoneTimes": "{{times}} i {{zone}}",
+      "timezone": "Tidszone",
       "allDay": "Hele dagen",
       "available": "Ledig",
       "showMoreOptions": "Vis flere muligheder",
@@ -634,6 +641,7 @@
       "enterUrl": "Indtast en kalender-URL.",
       "updateFailedReason": "Kunne ikke opdatere: {{reason}}",
       "subscribeFailedReason": "Kunne ikke abonnere: {{reason}}",
+      "feedBlocked": "Kunne ikke hente kalenderen. Mange værter, bl.a. Google Kalender, tillader ikke, at browsere læser deres feeds direkte. Angiv en proxy-URL nedenfor, og prøv igen.",
       "updateFailed": "Kalenderabonnementet kunne ikke opdateres.",
       "subscribeFailed": "Kunne ikke abonnere på kalenderen."
     },
@@ -823,5 +831,10 @@
     "travel": {
       "bar": "{{duration}} rejsetid"
     }
+  },
+  "rollingPrompt": {
+    "message": "Denne liste ser ud til at blive redigeret af {{client}}. Fuldfør gentagne opgaver ved at flytte forfaldsdatoen fremad?",
+    "accept": "Brug rullende fuldførelse",
+    "dismiss": "Ikke nu"
   }
 }
