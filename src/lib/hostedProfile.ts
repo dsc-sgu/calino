@@ -7,6 +7,7 @@ const DATA_KEYS = [
   'calino-ai-vision-settings',
   'calino-smart-defaults',
   'calino-snoozed-reminders',
+  'calino_shown_reminders',
   'calino_caldav_accounts',
   'calino_caldav_calendars',
   'calino_caldav_credentials',

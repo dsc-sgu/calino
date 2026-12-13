@@ -21,7 +21,7 @@ import {
 } from '@/lib/nativeReminders'
 import { useCalendarMirrorStore, mirrorOwnsReminders } from '@/store/calendarMirrorStore'
 import { useServerPushStore } from '@/store/serverPushStore'
-import { loadReminderHistory, saveReminderHistory } from '@/lib/reminderHistory'
+import { readShownReminders, recordShownReminders } from '@/lib/shownReminders'
 import { toEventInstant } from '@/lib/datetime'
 import { buildTaskDueReminderEvents } from '@/lib/taskReminders'
 import { parseISO, isWithinInterval, addMinutes, addHours, addDays, isAfter } from 'date-fns'
@@ -121,7 +121,7 @@ export function useNotifications(): void {
   }, [reminderEvents, calendars, serverOwnedAccounts, pendingAccounts])
   // Track reminder ID → scheduled trigger timestamp so we can re-fire
   // when the event is edited (trigger time changes).
-  const shownReminders = useRef<Map<string, number> | null>(null)
+  const shownReminders = useRef<Map<string, number>>(new Map())
 
   // Native: real OS-scheduled notifications (fire even with the app closed),
   // replacing the setInterval-based polling below, which only runs while the
@@ -190,7 +190,6 @@ export function useNotifications(): void {
     if (!('Notification' in window) || Notification.permission !== 'granted') {
       return
     }
-    const reminderHistory = (shownReminders.current ??= loadReminderHistory())
 
     const checkReminders = (): void => {
       const now = new Date()
@@ -208,6 +207,11 @@ export function useNotifications(): void {
       // the two `isAfter` checks in the inner loop to bound the window.
       const catchUpCutoff = addHours(now, -CATCH_UP_WINDOW_HOURS)
 
+      const cutoff = catchUpCutoff.getTime()
+      const history = shownReminders.current
+      for (const [id, timestamp] of history) if (timestamp <= cutoff) history.delete(id)
+      const persisted = readShownReminders(cutoff)
+      const fired = new Map<string, number>()
       pageReminderEvents.forEach((event) => {
         const reminders = getEffectiveReminders(event)
 
@@ -228,7 +232,7 @@ export function useNotifications(): void {
 
           const reminderId = createNotificationId(event.id, reminder.id)
           const triggerTimestamp = reminderTime.getTime()
-          const previousTimestamp = reminderHistory.get(reminderId)
+          const previousTimestamp = history.get(reminderId) ?? persisted.get(reminderId)
           const neverShown = previousTimestamp === undefined
 
           const inLiveWindow = isWithinInterval(reminderTime, {
@@ -248,8 +252,8 @@ export function useNotifications(): void {
             (neverShown || previousTimestamp !== triggerTimestamp)
 
           if (shouldFire) {
-            reminderHistory.set(reminderId, triggerTimestamp)
-            saveReminderHistory(reminderHistory)
+            history.set(reminderId, triggerTimestamp)
+            fired.set(reminderId, triggerTimestamp)
 
             const body = reminderBody(event)
 
@@ -269,6 +273,7 @@ export function useNotifications(): void {
           }
         })
       })
+      if (fired.size) recordShownReminders(fired, cutoff)
     }
 
     const checkSnoozed = (): void => {
