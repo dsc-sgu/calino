@@ -1,11 +1,16 @@
 import { toast as sonner } from 'sonner'
 import i18n from './i18n'
+import { withBase } from './basePath'
 
 export interface ShowToastOptions {
   onUndo?: () => void
   duration?: number
   linkText?: string
   onLinkClick?: () => void
+  cancelText?: string
+  onCancelClick?: () => void
+  /** Stable id: showing a toast with the same id replaces it instead of stacking. */
+  id?: string
 }
 
 /**
@@ -17,6 +22,17 @@ export interface ShowToastOptions {
 export function showToast(message: string, options?: ShowToastOptions): void {
   const opts: Parameters<typeof sonner>[1] = {
     duration: options?.duration,
+    className: 'sonner-toast',
+  }
+  if (options?.id) opts.id = options.id
+
+  if (options?.cancelText && options.onCancelClick) {
+    opts.cancel = {
+      label: options.cancelText,
+      onClick: () => {
+        options.onCancelClick?.()
+      },
+    }
   }
 
   if (options?.onUndo) {
@@ -45,7 +61,7 @@ export function showBrokenEventsNotification(count: number): void {
     duration: 8000,
     linkText: i18n.t('common:actions.view'),
     onLinkClick: () => {
-      window.location.href = '/settings?tab=data'
+      window.location.href = withBase('/settings?tab=data')
     },
   })
 }
@@ -57,7 +73,7 @@ export function showDuplicateUidNotification(count: number): void {
     duration: 8000,
     linkText: i18n.t('common:actions.view'),
     onLinkClick: () => {
-      window.location.href = '/settings?tab=data'
+      window.location.href = withBase('/settings?tab=data')
     },
   })
 }

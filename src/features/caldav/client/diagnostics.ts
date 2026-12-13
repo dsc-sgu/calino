@@ -117,6 +117,11 @@ export interface DiagnosticsOptions {
   protocol?: DiagnosticsProtocol
   /** Run the create/delete round-trip. Writes a temporary event to the server. */
   includeWriteTest?: boolean
+  /**
+   * Where the write test writes when `serverUrl` is a server root or home set,
+   * which accept no PUT themselves. See `pickWriteTestCollection`.
+   */
+  writeTestCollection?: { url: string; name: string }
   /** Called as each check resolves, so the UI can stream results. */
   onProgress?: (check: DiagnosticCheck) => void
 }
@@ -187,6 +192,7 @@ export async function runDiagnostics(options: DiagnosticsOptions): Promise<Diagn
     originalUrl,
     kind = 'caldav',
     includeWriteTest = false,
+    writeTestCollection,
     onProgress,
   } = options
 
@@ -226,7 +232,7 @@ export async function runDiagnostics(options: DiagnosticsOptions): Promise<Diagn
     Depth: depth,
   })
 
-  let base = serverUrl.replace(/\/$/, '')
+  let base = serverUrl
   const kindOf = (): DiagnosticsKind => (protocol === 'jmap' ? 'jmap' : kind)
   const everythingAfterReach = (): CheckId[] =>
     protocol === 'jmap'
@@ -288,6 +294,7 @@ export async function runDiagnostics(options: DiagnosticsOptions): Promise<Diagn
   } else {
     try {
       base = await discoverServerUrl(serverUrl, proxyUrl ?? undefined)
+      if (base === serverUrl.replace(/\/$/, '')) base = serverUrl
     } catch {
       // Keep the URL as typed.
     }
@@ -392,7 +399,7 @@ export async function runDiagnostics(options: DiagnosticsOptions): Promise<Diagn
   // `probeConnection` already retries the base URL for exactly this reason; do
   // the same here, or every check below reports on the UI and the 403 gets
   // misread as "your credentials were rejected".
-  const normalizedBase = serverUrl.replace(/\/$/, '')
+  const normalizedBase = serverUrl
   if (base !== normalizedBase && !isDavResponse(propfind)) {
     try {
       const retry = await request(normalizedBase, {
@@ -540,10 +547,10 @@ export async function runDiagnostics(options: DiagnosticsOptions): Promise<Diagn
 
   // ── 6. Allowed methods ─────────────────────────────────────────────────────
   const allowHeader = optionsResponse?.headers.get('allow')
-  const requiredMethods =
-    kind === 'caldav'
-      ? ['PROPFIND', 'REPORT', 'PROPPATCH', 'PUT', 'DELETE', 'MKCALENDAR']
-      : ['PROPFIND', 'REPORT', 'PROPPATCH', 'PUT', 'DELETE', 'MKCOL']
+  // Not MKCALENDAR or MKCOL: those create a collection, so servers offer them
+  // only on a URL that doesn't exist yet. SabreDAV (Davis, Baïkal, Nextcloud)
+  // never lists them on an existing URL such as the one probed here.
+  const requiredMethods = ['PROPFIND', 'REPORT', 'PROPPATCH', 'PUT', 'DELETE']
 
   if (viaProxy && !allowHeader) {
     emit(skipped('allow-methods', PROXY_NOT_APPLICABLE))
@@ -582,6 +589,9 @@ export async function runDiagnostics(options: DiagnosticsOptions): Promise<Diagn
   // request header through Access-Control-Allow-Headers, but only Depth: 1
   // actually enumerates a collection — the operation every sync starts with.
   let firstResourceHref: string | null = null
+  // True when the listing held only collections and the ETag probe falls back
+  // to one of them.
+  let probeIsCollection = false
   // Whether `base` is itself a calendar/addressbook, as opposed to a principal
   // or home set that merely contains them. Only the former accepts a PUT.
   let baseIsWritableCollection = false
@@ -621,7 +631,10 @@ export async function runDiagnostics(options: DiagnosticsOptions): Promise<Diagn
         firstResourceHref = resolved
         break
       }
-      firstResourceHref ??= firstCollectionHref
+      if (!firstResourceHref && firstCollectionHref) {
+        firstResourceHref = firstCollectionHref
+        probeIsCollection = true
+      }
       emit({
         id: 'propfind-depth1',
         label: LABELS['propfind-depth1'],
@@ -704,6 +717,67 @@ export async function runDiagnostics(options: DiagnosticsOptions): Promise<Diagn
     })
   }
 
+  /**
+   * When `base` lists only folders (a server root, or a principal), follow the
+   * discovery a sync does — current-user-principal, the home set, then each
+   * calendar or address book — down to one actual resource. Its ETag is the
+   * definitive test. Null when any step comes back empty.
+   */
+  async function findResourceThroughHome(): Promise<string | null> {
+    const ns =
+      kind === 'carddav' ? 'urn:ietf:params:xml:ns:carddav' : 'urn:ietf:params:xml:ns:caldav'
+    const homeProp = kind === 'carddav' ? 'addressbook-home-set' : 'calendar-home-set'
+    const collectionType = kind === 'carddav' ? 'addressbook' : 'calendar'
+
+    const propfind = async (url: string, depth: '0' | '1', props: string) => {
+      const response = await request(url, {
+        method: 'PROPFIND',
+        headers: davHeaders(depth),
+        body: `<?xml version="1.0" encoding="UTF-8"?>
+<d:propfind xmlns:d="DAV:" xmlns:x="${ns}"><d:prop>${props}</d:prop></d:propfind>`,
+      })
+      if (response.status !== 207) return null
+      return new DOMParser().parseFromString(await response.text(), 'application/xml')
+    }
+    const hrefInside = (doc: Document | null, namespace: string, localName: string) =>
+      doc
+        ?.getElementsByTagNameNS(namespace, localName)[0]
+        ?.getElementsByTagNameNS('DAV:', 'href')[0]
+        ?.textContent?.trim() || null
+
+    const principal = hrefInside(
+      await propfind(base, '0', '<d:current-user-principal/>'),
+      'DAV:',
+      'current-user-principal'
+    )
+    if (!principal) return null
+    const principalUrl = new URL(principal, `${base}/`).href
+
+    const home = hrefInside(await propfind(principalUrl, '0', `<x:${homeProp}/>`), ns, homeProp)
+    if (!home) return null
+    const homeUrl = new URL(home, principalUrl).href
+
+    const listing = await propfind(homeUrl, '1', '<d:resourcetype/>')
+    if (!listing) return null
+    const collections = Array.from(listing.getElementsByTagNameNS('DAV:', 'response'))
+      .filter((r) => r.getElementsByTagNameNS(ns, collectionType).length > 0)
+      .map((r) => davText(r, 'href'))
+      .filter((href): href is string => Boolean(href))
+      .map((href) => new URL(href, homeUrl).href)
+
+    // A few collections are enough; an empty calendar just moves on.
+    for (const collection of collections.slice(0, 5)) {
+      const items = await propfind(collection, '1', '<d:resourcetype/><d:getetag/>')
+      if (!items) continue
+      for (const item of Array.from(items.getElementsByTagNameNS('DAV:', 'response')).slice(1)) {
+        if (item.getElementsByTagNameNS('DAV:', 'collection').length > 0) continue
+        const href = davText(item, 'href')
+        if (href) return new URL(href, collection).href
+      }
+    }
+    return null
+  }
+
   // ── 9. ETag exposure ───────────────────────────────────────────────────────
   // Not cosmetic: when ETag isn't readable, every create and update pays a
   // follow-up PROPFIND to recover the etag (see CalDAVClient.fetchEtag). Sync
@@ -718,6 +792,13 @@ export async function runDiagnostics(options: DiagnosticsOptions): Promise<Diagn
         'Not applicable — your proxy exposes ETag on its own responses, so this tells you nothing about the server.',
     })
   } else if (firstResourceHref) {
+    if (probeIsCollection) {
+      const discovered = await findResourceThroughHome().catch(() => null)
+      if (discovered) {
+        firstResourceHref = discovered
+        probeIsCollection = false
+      }
+    }
     try {
       const resource = await request(firstResourceHref, {
         method: 'GET',
@@ -734,6 +815,18 @@ export async function runDiagnostics(options: DiagnosticsOptions): Promise<Diagn
           evidence: 'inferred',
           detail: `The server answered HTTP ${resource.status} when reading a listed entry, so ETag exposure could not be checked. Run the write test for a definitive answer.`,
           raw: `GET → HTTP ${resource.status}`,
+        })
+      } else if (!etag && probeIsCollection) {
+        // Many servers (SabreDAV among them) send no ETag for a collection at
+        // all, so its absence says nothing about Access-Control-Expose-Headers.
+        emit({
+          id: 'expose-etag',
+          label: LABELS['expose-etag'],
+          status: 'unknown',
+          evidence: 'inferred',
+          detail:
+            'This URL lists only folders, folders often have no ETag at all, and no event was found further down to read one from, so ETag exposure could not be checked. Run diagnostics against a single calendar, with the write test, for a definitive answer.',
+          raw: `GET → HTTP ${resource.status}, ETag: (none)`,
         })
       } else {
         emit({
@@ -772,6 +865,16 @@ export async function runDiagnostics(options: DiagnosticsOptions): Promise<Diagn
   if (includeWriteTest) {
     if (baseIsWritableCollection) {
       await runWriteTest({ base, kind, authHeader, request, emit, native })
+    } else if (writeTestCollection) {
+      await runWriteTest({
+        base: writeTestCollection.url,
+        collectionName: writeTestCollection.name,
+        kind,
+        authHeader,
+        request,
+        emit,
+        native,
+      })
     } else {
       // PUTting into a principal or home set is a guaranteed 403 that says
       // nothing about the server's health — the same distinction report-query
@@ -854,6 +957,36 @@ export async function runDiagnostics(options: DiagnosticsOptions): Promise<Diagn
 // ─── Write round-trip ─────────────────────────────────────────────────────────
 
 /**
+ * The one calendar the write test should use when the account URL is a server
+ * root or home set: the account's default calendar if it qualifies, otherwise
+ * the first that does. Read-only, subscribed and non-event calendars are
+ * skipped, and so is Calino's hidden settings calendar, which settings sync
+ * owns. One is enough: PUT, DELETE and ETag exposure are the same for every
+ * calendar on a server.
+ */
+export function pickWriteTestCollection(
+  calendars: Array<{
+    url: string
+    name: string
+    isDefault?: boolean
+    readOnly?: boolean
+    isSubscribed?: boolean
+    supportedComponents?: string[]
+  }>
+): { url: string; name: string } | undefined {
+  const usable = calendars.filter(
+    (c) =>
+      !c.readOnly &&
+      !c.isSubscribed &&
+      (!c.supportedComponents || c.supportedComponents.includes('VEVENT')) &&
+      c.name !== 'Calino Settings' &&
+      !c.url.includes('calino-settings')
+  )
+  const chosen = usable.find((c) => c.isDefault) ?? usable[0]
+  return chosen ? { url: chosen.url, name: chosen.name } : undefined
+}
+
+/**
  * PUT a throwaway resource, read the ETag off the response, then DELETE it.
  *
  * This is the only way to be certain about ETag exposure on the write path,
@@ -866,13 +999,16 @@ export async function runDiagnostics(options: DiagnosticsOptions): Promise<Diagn
  */
 async function runWriteTest(ctx: {
   base: string
+  /** Named in the result when the test runs somewhere other than the account URL. */
+  collectionName?: string
   kind: DavKind
   authHeader: string
   request: (url: string, init: RequestInit) => Promise<Response>
   emit: (check: DiagnosticCheck) => DiagnosticCheck
   native: boolean
 }): Promise<void> {
-  const { base, kind, authHeader, request, emit, native } = ctx
+  const { base, collectionName, kind, authHeader, request, emit, native } = ctx
+  const where = collectionName ? ` in “${collectionName}”` : ''
   const uid = `calino-diagnostics-${createUuid()}`
   const extension = kind === 'caldav' ? '.ics' : '.vcf'
   const targetUrl = `${base.replace(/\/$/, '')}/${uid}${extension}`
@@ -922,7 +1058,7 @@ async function runWriteTest(ctx: {
         label: LABELS['write-roundtrip'],
         status: 'fail',
         evidence: 'observed',
-        detail: `Creating a test resource returned HTTP ${put.status}. The account may be read-only, or this URL may not be a writable collection.`,
+        detail: `Creating a test resource${where} returned HTTP ${put.status}. The account may be read-only, or this URL may not be a writable collection.`,
         raw: `PUT → HTTP ${put.status}`,
       })
       return
@@ -935,8 +1071,8 @@ async function runWriteTest(ctx: {
       status: etag ? 'pass' : 'warn',
       evidence: 'observed',
       detail: etag
-        ? 'Created and removed a test resource, and the ETag came back on the write itself.'
-        : 'Created and removed a test resource, but the server did not return a readable ETag on the write, so every save costs an extra request.',
+        ? `Created and removed a test resource${where}, and the ETag came back on the write itself.`
+        : `Created and removed a test resource${where}, but the server did not return a readable ETag on the write, so every save costs an extra request.`,
       fix: etag ? undefined : 'Add `ETag` to Access-Control-Expose-Headers.',
       raw: `PUT → HTTP ${put.status}${etag ? `, ETag: ${etag}` : ', ETag: (not readable)'}`,
     })

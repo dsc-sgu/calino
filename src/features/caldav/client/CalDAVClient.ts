@@ -2,12 +2,13 @@ import { createDAVClient } from 'tsdav'
 import type {
   CalDAVCredentials,
   CalDAVCalendar,
+  CalendarOwner,
   CalendarUser,
   CreateCalendarOptions,
   ServerSubscription,
   UpdateCalendarOptions,
 } from '../types'
-import type { CalendarBackend } from './CalendarBackend'
+import type { CalendarBackend, WrittenEvent } from './CalendarBackend'
 import { basicAuthHeader } from './basicAuth'
 import { createUuid } from '@/lib/uuid'
 import { decodeBase64 } from '@/lib/settingsSync'
@@ -25,6 +26,11 @@ import {
   parseScheduleResponse,
   parseVFreeBusy,
 } from './freeBusy'
+
+// RFC 9110 §8.8.3: only a quoted, strong entity tag can satisfy If-Match.
+export function isStrongEtag(value: string | null | undefined): value is string {
+  return typeof value === 'string' && /^"[!#-~\x80-\xff]*"$/.test(value)
+}
 
 const NETWORK_TIMEOUT_MS = 15_000
 
@@ -99,6 +105,22 @@ export function resolveDavHref(baseUrl: string, href: string): string {
   } catch {
     return href
   }
+}
+
+// Owner principals read by fetchCalendarOwners, by URL; null for one that
+// could not be read. Kept for the page's life: a client is made per sync, and
+// a principal's address does not change between two of them.
+const calendarOwnerCache = new Map<string, CalendarUser | null>()
+
+/** A DAV URL in one spelling: decoded, without its trailing slash. */
+export function davUrlKey(url: string): string {
+  let decoded = url
+  try {
+    decoded = decodeURIComponent(url)
+  } catch {
+    // Not valid percent-encoding: compare as it is.
+  }
+  return decoded.replace(/\/+$/, '')
 }
 
 /**
@@ -371,13 +393,11 @@ export class CalDAVClient implements CalendarBackend {
         'd:current-user-privilege-set': {},
         'cs:subscribed': {},
         'cs:calendar-order': {},
-        'cs:calendar-hidden': {},
       },
       projectedProps: {
         currentUserPrivilegeSet: true,
         subscribed: true,
         calendarOrder: true,
-        calendarHidden: true,
       },
     })
 
@@ -408,11 +428,6 @@ export class CalDAVClient implements CalendarBackend {
         const readOnly = isSubscribed || (privileges !== null && !privileges.canWrite)
         const calendarOrderRaw = projected?.calendarOrder
         const calendarOrder = Number(calendarOrderRaw)
-        // A server that knows who signed in can ask for a calendar to arrive
-        // switched off (cs:calendar-hidden = 1), e.g. a colleague's calendar in
-        // a shared home set. Read once: a known url keeps the user's own choice.
-        // Compared as text because an empty element parses to an object.
-        const hiddenByServer = ['1', 'true'].includes(String(projected?.calendarHidden))
 
         return {
           id: cal.url || `cal-${index}-${createUuid()}`,
@@ -425,7 +440,7 @@ export class CalDAVClient implements CalendarBackend {
           // PROPFIND — capture them instead of discarding.
           ctag: (cal.ctag as string | null | undefined) ?? null,
           syncToken: (cal.syncToken as string | null | undefined) ?? null,
-          isVisible: !hiddenByServer,
+          isVisible: true,
           isDefault: index === 0,
           supportedComponents: cal.components ? supportedComponents : undefined,
           readOnly,
@@ -689,7 +704,7 @@ export class CalDAVClient implements CalendarBackend {
     calendarUrl: string,
     iCalString: string,
     filename: string
-  ): Promise<{ url: string; etag: string; data?: string }> {
+  ): Promise<WrittenEvent> {
     if (!navigator.onLine) {
       throw new Error('No network connection. Please check your internet connection.')
     }
@@ -712,43 +727,23 @@ export class CalDAVClient implements CalendarBackend {
     })
     await this.assertResponseOk(result, 'PUT', calendarUrl)
 
-    // Extract ETag from response headers
-    let etag = result.headers?.get('etag') || ''
-
-    // Some servers (Google, iCloud) omit the ETag header on PUT — and in the
-    // browser a server that doesn't send `Access-Control-Expose-Headers: ETag`
-    // is indistinguishable from one that omits it, so this is the common path
-    // on the web, not an edge case. Persisting an empty etag with syncStatus
-    // 'synced' means the next update sends an empty If-Match — the stale-etag
-    // conflict we want to avoid. Recover it by reading the resource back.
-    // Never throw: a missing etag must not fail creation.
-    let data: string | undefined
-    if (!etag) {
-      ;({ etag, data } = await this.readWritten(calendarUrl, eventUrl))
-    }
-
-    return {
-      url: eventUrl,
-      etag,
-      data,
-    }
+    return this.writtenEvent(calendarUrl, eventUrl, result.headers?.get('etag'))
   }
 
-  /**
-   * Read back a resource whose PUT was answered without an ETag.
-   *
-   * RFC 4791 §5.3.4 forbids a strong ETag on a PUT when the server stored
-   * something other than the bytes it was sent, and says the client may need
-   * to retrieve the resource as the basis for further changes. `data` is that
-   * basis. Without an answer to the multiget only the etag is recovered, by
-   * PROPFIND as before. Never throws: the write already succeeded.
-   */
-  private async readWritten(
+  private async writtenEvent(
     calendarUrl: string,
-    eventUrl: string
-  ): Promise<{ etag: string; data?: string }> {
-    const stored = await this.multigetOne(calendarUrl, eventUrl).catch(() => null)
-    return stored ?? { etag: await this.fetchEtag(eventUrl) }
+    url: string,
+    etag?: string | null
+  ): Promise<WrittenEvent> {
+    if (isStrongEtag(etag)) return { url, etag }
+
+    // RFC 4791 §5.3.4: the server may have transformed the submitted ICS.
+    const stored = await this.readCalendarObject(calendarUrl, url).catch(() => null)
+    if (stored) return { url, ...stored }
+
+    // A tag alone is still useful for deletes and conflict detection.
+    const recovered = await this.fetchEtag(url)
+    return { url, etag: isStrongEtag(recovered) ? recovered : '', data: null }
   }
 
   /**
@@ -759,11 +754,12 @@ export class CalDAVClient implements CalendarBackend {
    * may be unable to read. `null` unless the answer names the resource with
    * both.
    */
-  private async multigetOne(
+  async readCalendarObject(
     calendarUrl: string,
     eventUrl: string
   ): Promise<{ etag: string; data: string } | null> {
-    const path = new URL(eventUrl).pathname
+    const target = new URL(eventUrl, calendarUrl)
+    const path = target.pathname + target.search
     const response = await this.proxyFetch(calendarUrl, {
       method: 'REPORT',
       headers: {
@@ -786,15 +782,18 @@ export class CalDAVClient implements CalendarBackend {
     // A server may answer with more than was asked; take the named resource.
     const named = this.getDavElements(doc, 'response').find((item) => {
       const href = this.getDavElementText(item, 'href')?.trim()
-      return (
-        !!href && decodeURIComponent(new URL(href, eventUrl).pathname) === decodeURIComponent(path)
-      )
+      return !!href && new URL(href, target).href === target.href
     })
     if (!named) return null
-    const etag = this.getDavElementText(named, 'getetag')?.trim()
-    const data = named.getElementsByTagNameNS('urn:ietf:params:xml:ns:caldav', 'calendar-data')[0]
-      ?.textContent
-    return etag && data ? { etag, data } : null
+    let etag: string | undefined
+    let data: string | null | undefined
+    for (const propstat of this.getDavElements(named, 'propstat')) {
+      if (!/^HTTP\/\S+ 200\b/.test(this.getDavElementText(propstat, 'status') ?? '')) continue
+      etag ??= this.getDavElementText(propstat, 'getetag')?.trim()
+      data ??= propstat.getElementsByTagNameNS('urn:ietf:params:xml:ns:caldav', 'calendar-data')[0]
+        ?.textContent
+    }
+    return isStrongEtag(etag) && data ? { etag, data } : null
   }
 
   /**
@@ -847,7 +846,7 @@ export class CalDAVClient implements CalendarBackend {
     eventUrl: string,
     iCalString: string,
     etag: string
-  ): Promise<{ url: string; etag: string; data?: string }> {
+  ): Promise<WrittenEvent> {
     if (!navigator.onLine) {
       throw new Error('No network connection. Please check your internet connection.')
     }
@@ -859,25 +858,7 @@ export class CalDAVClient implements CalendarBackend {
     })
     await this.assertResponseOk(result, 'PUT', eventUrl)
 
-    // Extract ETag from response headers; if the server omits it (Google,
-    // iCloud), read the resource back instead of keeping the stale
-    // pre-update etag — the old one will 412 the next update. Mirrors the
-    // createEvent fallback. Never throw: a missing etag must not fail the
-    // update, and a fresh etag is preferred over the stale one but either is
-    // accepted.
-    let newEtag = result.headers?.get('etag') || ''
-    let data: string | undefined
-    if (!newEtag) {
-      ;({ etag: newEtag, data } = await this.readWritten(calendarUrl, eventUrl))
-    }
-
-    // `eventUrl`, not `result.url` — see the note in createEvent: the response
-    // URL is proxy-prefixed behind a CORS proxy.
-    return {
-      url: eventUrl,
-      etag: newEtag || etag,
-      data,
-    }
+    return this.writtenEvent(calendarUrl, eventUrl, result.headers?.get('etag'))
   }
 
   async deleteEvent(eventUrl: string, etag: string): Promise<void> {
@@ -945,8 +926,16 @@ export class CalDAVClient implements CalendarBackend {
 
     let colorXml = ''
     if (options.color) {
+      // Both spellings, deliberately. Apple's namespace is the one every server
+      // actually stores and every client actually reads (Nextcloud maps it to
+      // its own colour column), while RFC 7986's `COLOR` is the standard one.
+      // Sending only `COLOR` leaves the calendar colourless in Apple Calendar,
+      // Nextcloud and SOGo; sending only Apple's ignores the standard. Servers
+      // that do not know a property ignore it in the propstat, so writing both
+      // costs a few bytes and is compatible in both directions.
       colorXml = `
-        <ICAL:calendar-color xmlns:ICAL="http://apple.com/ns/ical/">${escapeXml(options.color)}</ICAL:calendar-color>`
+        <ICAL:calendar-color xmlns:ICAL="http://apple.com/ns/ical/">${escapeXml(options.color)}</ICAL:calendar-color>
+        <ICAL:COLOR xmlns:ICAL="urn:ietf:params:xml:ns:icalendar">${escapeXml(options.color)}</ICAL:COLOR>`
     }
 
     let descriptionXml = ''
@@ -1099,8 +1088,18 @@ export class CalDAVClient implements CalendarBackend {
         'current-user-principal'
       )
       if (!principalHref) return null
-      const principalUrl = resolveDavHref(this.serverUrl, principalHref)
+      return await this.readCalendarUser(resolveDavHref(this.serverUrl, principalHref))
+    } catch {
+      return null
+    }
+  }
 
+  /**
+   * A principal's first `mailto:` calendar user address and DAV:displayname.
+   * Null when the principal could not be read (refused, absent, bad answer).
+   */
+  private async readCalendarUser(principalUrl: string): Promise<CalendarUser | null> {
+    try {
       const response = await this.proxyFetch(principalUrl, {
         method: 'PROPFIND',
         headers: {
@@ -1144,6 +1143,86 @@ export class CalDAVClient implements CalendarBackend {
     } catch {
       return null
     }
+  }
+
+  /**
+   * Who owns each collection in the calendar home, for the calendars someone
+   * else shares with the user: DAV:owner (RFC 3744 §5.1) names the owner's
+   * principal, whose calendar user address and display name are then read
+   * (RFC 6638 §2.4.1), once per principal. Calendars the user owns, and those
+   * whose owner the server does not tell (an empty DAV:owner, as Radicale's
+   * shares answer) or whose principal it does not let the user read, are left
+   * out. Throws when the listing itself fails, so a caller can tell "nobody"
+   * from "unknown".
+   */
+  async fetchCalendarOwners(): Promise<CalendarOwner[]> {
+    if (!navigator.onLine) {
+      throw new Error('No network connection. Please check your internet connection.')
+    }
+    const homeUrl = await this.findCalendarHome()
+    const response = await this.proxyFetch(homeUrl, {
+      method: 'PROPFIND',
+      headers: {
+        'Content-Type': 'application/xml; charset=utf-8',
+        Authorization: this.authHeader,
+        Depth: '1',
+      },
+      body: `<?xml version="1.0" encoding="UTF-8" ?>
+<d:propfind xmlns:d="DAV:">
+  <d:prop>
+    <d:owner/>
+    <d:current-user-principal/>
+  </d:prop>
+</d:propfind>`,
+    })
+    if (!response.ok && response.status !== 207) {
+      throw new Error(`Listing calendar owners failed: ${response.status}`)
+    }
+
+    const doc = this.parseXmlDocument(await response.text())
+    const childHref = (scope: Element, localName: string): string | undefined => {
+      const holder = this.firstElementByLocalName(scope, 'DAV:', localName)
+      if (!holder) return undefined
+      const href = Array.from(holder.getElementsByTagName('*')).find(
+        (el) => el.localName === 'href'
+      )
+      return href?.textContent?.trim() || undefined
+    }
+    const responses = Array.from(doc.getElementsByTagName('*')).filter(
+      (el) => el.localName === 'response'
+    )
+    const sameUrl = (a: string, b: string): boolean => davUrlKey(a) === davUrlKey(b)
+
+    let me: string | undefined
+    const owned: { calendarUrl: string; ownerUrl: string }[] = []
+    for (const item of responses) {
+      const href = Array.from(item.children).find((el) => el.localName === 'href')
+      const ownHref = href?.textContent?.trim()
+      if (!ownHref) continue
+      const principal = childHref(item, 'current-user-principal')
+      if (principal) me ??= resolveDavHref(homeUrl, principal)
+      const owner = childHref(item, 'owner')
+      if (!owner) continue
+      owned.push({
+        calendarUrl: resolveDavHref(homeUrl, ownHref),
+        ownerUrl: resolveDavHref(homeUrl, owner),
+      })
+    }
+
+    const owners: CalendarOwner[] = []
+    for (const { calendarUrl, ownerUrl } of owned) {
+      if (sameUrl(calendarUrl, homeUrl)) continue
+      if (me && sameUrl(ownerUrl, me)) continue
+      let user = calendarOwnerCache.get(ownerUrl)
+      if (user === undefined) {
+        user = await this.readCalendarUser(ownerUrl)
+        calendarOwnerCache.set(ownerUrl, user)
+      }
+      if (user?.address) {
+        owners.push({ calendarUrl, address: user.address, displayName: user.displayName })
+      }
+    }
+    return owners
   }
 
   /**

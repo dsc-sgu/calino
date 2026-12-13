@@ -2,6 +2,20 @@ import type { JSX } from 'react'
 import { useMemo, useState, useRef, useEffect, useCallback } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { createPortal } from 'react-dom'
+import {
+  DndContext,
+  PointerSensor,
+  KeyboardSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+} from '@dnd-kit/core'
+import {
+  SortableContext,
+  sortableKeyboardCoordinates,
+  verticalListSortingStrategy,
+} from '@dnd-kit/sortable'
+import { SidebarCalendarRow } from './SidebarCalendarRow'
 import { AnimatePresence, motion, useMotionValue } from 'framer-motion'
 import { useReducedMotion } from '@/hooks/useReducedMotion'
 import { useDrawerDrag } from '@/hooks/useDrawerDrag'
@@ -42,6 +56,7 @@ import { SyncStatusIndicator } from './SyncStatusIndicator'
 import { SubscribeCalendarModal } from './SubscribeCalendarModal'
 import { useWebcalSubscriptions } from '@/features/webcal/hooks/useWebcalSubscriptions'
 import { CreateCalendarModal } from './CreateCalendarModal'
+import { EditCalendarSettingsModal } from './EditCalendarSettingsModal'
 import { DeleteCalendarDialog } from './DeleteCalendarDialog'
 import { EmptyState } from '@/components/common/EmptyState'
 import { MiniTasksSection } from './MiniTasksSection'
@@ -115,6 +130,7 @@ export function Sidebar({
   const [showCreateCalendar, setShowCreateCalendar] = useState(false)
   const [createCalendarAccountId, setCreateCalendarAccountId] = useState<string | null>(null)
   const [showDeleteCalendar, setShowDeleteCalendar] = useState(false)
+  const [settingsCalendarId, setSettingsCalendarId] = useState<string | null>(null)
   const [deleteCalendarId, setDeleteCalendarId] = useState<string | null>(null)
   const [deleteCalendarName, setDeleteCalendarName] = useState('')
   const inputRef = useRef<HTMLInputElement>(null)
@@ -123,10 +139,18 @@ export function Sidebar({
   const currentDate = useCalendarStore((state) => state.currentDate)
   const setCurrentDate = useCalendarStore((state) => state.setCurrentDate)
   const calendars = useCalendarStore((state) => state.calendars)
+  const reorderCalendar = useCalendarStore((state) => state.reorderCalendar)
+  const calendarSensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
+  )
   const categories = useCalendarStore((state) => state.categories)
   const selectedCategoryIds = useCalendarStore((state) => state.selectedCategoryIds)
   const toggleCategoryFilter = useCalendarStore((state) => state.toggleCategoryFilter)
   const toggleCalendarVisibility = useCalendarStore((state) => state.toggleCalendarVisibility)
+  const isolateCalendar = useCalendarStore((state) => state.isolateCalendar)
+  const restoreCalendarVisibility = useCalendarStore((state) => state.restoreCalendarVisibility)
+  const isCalendarIsolated = useCalendarStore((state) => state.calendarVisibilitySnapshot !== null)
   const updateCalendar = useCalendarStore((state) => state.updateCalendar)
   const deleteCalendar = useCalendarStore((state) => state.deleteCalendar)
   const useCategoryColors = useSettingsStore((state) => state.useCategoryColors)
@@ -714,6 +738,18 @@ export function Sidebar({
                 />
               </button>
               <div className={styles.calendarHeaderActions}>
+                {isCalendarIsolated && (
+                  <button
+                    type="button"
+                    className={`${styles.addCalendarButton} ${styles.showAllCalendarsButton}`}
+                    onClick={restoreCalendarVisibility}
+                    title={t('views.sidebar.showAllCalendars')}
+                    aria-label={t('views.sidebar.showAllCalendars')}
+                    data-component="show-all-calendars"
+                  >
+                    {t('views.sidebar.showAll')}
+                  </button>
+                )}
                 <button
                   className={`${styles.addCalendarButton} ${isSyncingAll || globalSyncStatus === 'syncing' ? styles.headerSyncing : ''}`}
                   onClick={handleSyncAll}
@@ -774,204 +810,221 @@ export function Sidebar({
                       }
                     />
                   )}
-                  {calendars.map((calendar) => (
-                    <label
-                      key={calendar.id}
-                      className={styles.calendarItem}
-                      onContextMenu={(e) => handleContextMenu(e, calendar.id)}
+                  <DndContext
+                    sensors={calendarSensors}
+                    collisionDetection={closestCenter}
+                    onDragEnd={({ active, over }) => {
+                      if (over) reorderCalendar(String(active.id), String(over.id))
+                    }}
+                  >
+                    <SortableContext
+                      items={calendars.map((calendar) => calendar.id)}
+                      strategy={verticalListSortingStrategy}
                     >
-                      <input
-                        type="checkbox"
-                        checked={calendar.isVisible}
-                        onChange={() => toggleCalendarVisibility(calendar.id)}
-                        className={styles.checkbox}
-                        data-component="calendar-visibility-toggle"
-                        data-calendar-id={calendar.id}
-                        aria-label={t('views.sidebar.showCalendarName', { name: calendar.name })}
-                      />
-                      <div
-                        className={styles.colorPicker}
-                        ref={colorPickerCalendarId === calendar.id ? colorPickerRef : undefined}
-                      >
-                        <button
-                          type="button"
-                          className={styles.colorDot}
-                          style={{ backgroundColor: calendar.color }}
-                          onClick={(event) => {
-                            event.preventDefault()
-                            setColorPickerCalendarId((current) =>
-                              current === calendar.id ? null : calendar.id
-                            )
-                          }}
-                          aria-label={t('views.sidebar.changeCalendarColor', {
-                            name: calendar.name,
-                          })}
-                          aria-expanded={colorPickerCalendarId === calendar.id}
-                          aria-controls={`calendar-color-picker-${calendar.id}`}
-                        />
-                        {colorPickerCalendarId === calendar.id && (
+                      {calendars.map((calendar) => (
+                        <SidebarCalendarRow
+                          key={calendar.id}
+                          calendar={calendar}
+                          onContextMenu={(e) => handleContextMenu(e, calendar.id)}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={calendar.isVisible}
+                            onChange={(e) => {
+                              // Alt/Option-click is the shortcut for "Show only this calendar".
+                              // A checkbox's change event is driven by its click, so
+                              // the native event carries the modifier keys.
+                              if (e.nativeEvent instanceof MouseEvent && e.nativeEvent.altKey) {
+                                isolateCalendar(calendar.id)
+                              } else {
+                                toggleCalendarVisibility(calendar.id)
+                              }
+                            }}
+                            className={styles.checkbox}
+                            data-component="calendar-visibility-toggle"
+                            data-calendar-id={calendar.id}
+                            aria-label={t('views.sidebar.showCalendarName', {
+                              name: calendar.name,
+                            })}
+                          />
                           <div
-                            id={`calendar-color-picker-${calendar.id}`}
-                            className={styles.colorPickerMenu}
-                            role="group"
-                            aria-label={t('views.sidebar.colorPickerFor', { name: calendar.name })}
-                            data-component="calendar-color-picker"
+                            className={styles.colorPicker}
+                            ref={colorPickerCalendarId === calendar.id ? colorPickerRef : undefined}
                           >
-                            <div className={styles.colorPresets}>
-                              {CALENDAR_COLOR_PRESETS.map((color) => (
-                                <button
-                                  key={color}
-                                  type="button"
-                                  className={`${styles.colorPreset} ${calendar.color.toLowerCase() === color.toLowerCase() ? styles.colorPresetSelected : ''}`}
-                                  style={{ backgroundColor: color }}
-                                  onClick={(event) => {
-                                    event.preventDefault()
-                                    handleColorChange(calendar.id, color)
-                                  }}
-                                  aria-label={t('views.sidebar.useColorFor', {
-                                    color,
-                                    name: calendar.name,
-                                  })}
-                                />
-                              ))}
-                              <span
-                                className={`${styles.customColorPicker} ${
-                                  !CALENDAR_COLOR_PRESETS.some(
-                                    (preset) =>
-                                      preset.toLowerCase() === calendar.color.toLowerCase()
-                                  )
-                                    ? styles.customColorPickerSelected
-                                    : ''
-                                }`}
+                            <button
+                              type="button"
+                              className={styles.colorDot}
+                              style={{ backgroundColor: calendar.color }}
+                              data-component="calendar-color-dot"
+                              onClick={(event) => {
+                                event.preventDefault()
+                                setColorPickerCalendarId((current) =>
+                                  current === calendar.id ? null : calendar.id
+                                )
+                              }}
+                              aria-label={t('views.sidebar.changeCalendarColor', {
+                                name: calendar.name,
+                              })}
+                              aria-expanded={colorPickerCalendarId === calendar.id}
+                              aria-controls={`calendar-color-picker-${calendar.id}`}
+                            />
+                            {colorPickerCalendarId === calendar.id && (
+                              <div
+                                id={`calendar-color-picker-${calendar.id}`}
+                                className={styles.colorPickerMenu}
+                                role="group"
+                                aria-label={t('views.sidebar.colorPickerFor', {
+                                  name: calendar.name,
+                                })}
+                                data-component="calendar-color-picker"
                               >
-                                <input
-                                  type="color"
-                                  value={calendar.color}
-                                  onChange={(event) =>
-                                    handleColorChange(calendar.id, event.target.value)
-                                  }
-                                  aria-label={t('views.sidebar.customColorFor', {
-                                    name: calendar.name,
-                                  })}
-                                />
-                              </span>
-                            </div>
+                                <div className={styles.colorPresets}>
+                                  {CALENDAR_COLOR_PRESETS.map((color) => (
+                                    <button
+                                      key={color}
+                                      type="button"
+                                      className={`${styles.colorPreset} ${calendar.color.toLowerCase() === color.toLowerCase() ? styles.colorPresetSelected : ''}`}
+                                      style={{ backgroundColor: color }}
+                                      onClick={(event) => {
+                                        event.preventDefault()
+                                        handleColorChange(calendar.id, color)
+                                      }}
+                                      aria-label={t('views.sidebar.useColorFor', {
+                                        color,
+                                        name: calendar.name,
+                                      })}
+                                    />
+                                  ))}
+                                  <span
+                                    className={`${styles.customColorPicker} ${
+                                      !CALENDAR_COLOR_PRESETS.some(
+                                        (preset) =>
+                                          preset.toLowerCase() === calendar.color.toLowerCase()
+                                      )
+                                        ? styles.customColorPickerSelected
+                                        : ''
+                                    }`}
+                                  >
+                                    <input
+                                      type="color"
+                                      value={calendar.color}
+                                      onChange={(event) =>
+                                        handleColorChange(calendar.id, event.target.value)
+                                      }
+                                      aria-label={t('views.sidebar.customColorFor', {
+                                        name: calendar.name,
+                                      })}
+                                    />
+                                  </span>
+                                </div>
+                              </div>
+                            )}
                           </div>
-                        )}
-                      </div>
-                      {editingId === calendar.id ? (
-                        <input
-                          ref={inputRef}
-                          type="text"
-                          value={editName}
-                          onChange={(e) => setEditName(e.target.value)}
-                          onBlur={handleFinishRename}
-                          onKeyDown={handleKeyDown}
-                          className={styles.renameInput}
-                        />
-                      ) : (
-                        <span
-                          className={styles.calendarName}
-                          onDoubleClick={() => handleStartRename(calendar.id, calendar.name)}
-                        >
-                          {calendar.name}
-                        </span>
-                      )}
-                      {/* A webcal overlay mutes its reminders in its own modal. */}
-                      {calendar.accountId && calendar.source !== 'webcal' && (
-                        <button
-                          type="button"
-                          className={`${styles.muteButton} ${calendar.notifyReminders === false ? styles.muted : ''}`}
-                          onClick={(event) => {
-                            // Inside the label, a click would also toggle visibility.
-                            event.preventDefault()
-                            updateCalendar(calendar.id, {
-                              notifyReminders:
-                                calendar.notifyReminders === false ? undefined : false,
-                            })
-                            if (calendar.accountId) void resendMutedCalendars(calendar.accountId)
-                          }}
-                          title={
-                            calendar.notifyReminders === false
-                              ? t('views.sidebar.unmuteReminders')
-                              : t('views.sidebar.muteReminders')
-                          }
-                          aria-label={
-                            calendar.notifyReminders === false
-                              ? t('views.sidebar.unmuteReminders')
-                              : t('views.sidebar.muteReminders')
-                          }
-                          aria-pressed={calendar.notifyReminders === false}
-                          data-component="calendar-mute-toggle"
-                          data-calendar-id={calendar.id}
-                        >
-                          <svg
-                            aria-hidden="true"
-                            width="14"
-                            height="14"
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="2"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                          >
-                            <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
-                            <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
-                            {calendar.notifyReminders === false && <path d="M2 2l20 20" />}
-                          </svg>
-                        </button>
-                      )}
-                      {calendar.accountId && (
-                        <button
-                          className={`${styles.syncButton} ${syncingCalendarId === calendar.id || syncState.status === 'syncing' || globalSyncStatus === 'syncing' ? styles.syncing : ''} ${syncStatus[calendar.id] === 'success' ? styles.success : ''} ${syncStatus[calendar.id] === 'error' ? styles.error : ''}`}
-                          onClick={() => handleSyncCalendar(calendar.id, calendar.accountId)}
-                          title={t('views.sidebar.syncCalendar')}
-                          aria-label={t('views.sidebar.syncCalendarName', { name: calendar.name })}
-                          disabled={!!syncingCalendarId}
-                        >
-                          {syncStatus[calendar.id] === 'success' ? (
-                            <svg
-                              aria-hidden="true"
-                              width="14"
-                              height="14"
-                              viewBox="0 0 24 24"
-                              fill="none"
-                              stroke="currentColor"
-                              strokeWidth="2"
-                            >
-                              <path d="M20 6L9 17l-5-5" />
-                            </svg>
-                          ) : syncStatus[calendar.id] === 'error' ? (
-                            <svg
-                              aria-hidden="true"
-                              width="14"
-                              height="14"
-                              viewBox="0 0 24 24"
-                              fill="none"
-                              stroke="currentColor"
-                              strokeWidth="2"
-                            >
-                              <path d="M18 6L6 18M6 6l12 12" />
-                            </svg>
+                          {editingId === calendar.id ? (
+                            <input
+                              ref={inputRef}
+                              type="text"
+                              value={editName}
+                              onChange={(e) => setEditName(e.target.value)}
+                              onBlur={handleFinishRename}
+                              onKeyDown={handleKeyDown}
+                              className={styles.renameInput}
+                            />
                           ) : (
-                            <svg
-                              aria-hidden="true"
-                              width="14"
-                              height="14"
-                              viewBox="0 0 24 24"
-                              fill="none"
-                              stroke="currentColor"
-                              strokeWidth="2"
+                            <span
+                              className={styles.calendarName}
+                              onDoubleClick={() => handleStartRename(calendar.id, calendar.name)}
                             >
-                              <path d="M23 4v6h-6M1 20v-6h6" />
-                              <path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15" />
-                            </svg>
+                              {calendar.name}
+                            </span>
                           )}
-                        </button>
-                      )}
-                    </label>
-                  ))}
+                          {calendar.accountId && calendar.source !== 'webcal' && (
+                            <button
+                              type="button"
+                              className={`${styles.muteButton} ${calendar.notifyReminders === false ? styles.muted : ''}`}
+                              onClick={(event) => {
+                                event.preventDefault()
+                                updateCalendar(calendar.id, {
+                                  notifyReminders:
+                                    calendar.notifyReminders === false ? undefined : false,
+                                })
+                                if (calendar.accountId) void resendMutedCalendars(calendar.accountId)
+                              }}
+                              title={
+                                calendar.notifyReminders === false
+                                  ? t('views.sidebar.unmuteReminders')
+                                  : t('views.sidebar.muteReminders')
+                              }
+                              aria-label={
+                                calendar.notifyReminders === false
+                                  ? t('views.sidebar.unmuteReminders')
+                                  : t('views.sidebar.muteReminders')
+                              }
+                              aria-pressed={calendar.notifyReminders === false}
+                              data-component="calendar-mute-toggle"
+                              data-calendar-id={calendar.id}
+                            >
+                              <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
+                                <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+                                {calendar.notifyReminders === false && <path d="M2 2l20 20" />}
+                              </svg>
+                            </button>
+                          )}
+                          {calendar.accountId && (
+                            <button
+                              className={`${styles.syncButton} ${syncingCalendarId === calendar.id || syncState.status === 'syncing' || globalSyncStatus === 'syncing' ? styles.syncing : ''} ${syncStatus[calendar.id] === 'success' ? styles.success : ''} ${syncStatus[calendar.id] === 'error' ? styles.error : ''}`}
+                              onClick={() => handleSyncCalendar(calendar.id, calendar.accountId)}
+                              title={t('views.sidebar.syncCalendar')}
+                              aria-label={t('views.sidebar.syncCalendarName', {
+                                name: calendar.name,
+                              })}
+                              disabled={!!syncingCalendarId}
+                            >
+                              {syncStatus[calendar.id] === 'success' ? (
+                                <svg
+                                  aria-hidden="true"
+                                  width="14"
+                                  height="14"
+                                  viewBox="0 0 24 24"
+                                  fill="none"
+                                  stroke="currentColor"
+                                  strokeWidth="2"
+                                >
+                                  <path d="M20 6L9 17l-5-5" />
+                                </svg>
+                              ) : syncStatus[calendar.id] === 'error' ? (
+                                <svg
+                                  aria-hidden="true"
+                                  width="14"
+                                  height="14"
+                                  viewBox="0 0 24 24"
+                                  fill="none"
+                                  stroke="currentColor"
+                                  strokeWidth="2"
+                                >
+                                  <path d="M18 6L6 18M6 6l12 12" />
+                                </svg>
+                              ) : (
+                                <svg
+                                  aria-hidden="true"
+                                  width="14"
+                                  height="14"
+                                  viewBox="0 0 24 24"
+                                  fill="none"
+                                  stroke="currentColor"
+                                  strokeWidth="2"
+                                >
+                                  <path d="M23 4v6h-6M1 20v-6h6" />
+                                  <path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15" />
+                                </svg>
+                              )}
+                            </button>
+                          )}
+                        </SidebarCalendarRow>
+                      ))}
+                    </SortableContext>
+                  </DndContext>
                 </motion.div>
               )}
             </AnimatePresence>
@@ -1094,6 +1147,11 @@ export function Sidebar({
               />,
               document.body
             )}
+          <EditCalendarSettingsModal
+            isOpen={!!settingsCalendarId}
+            calendarId={settingsCalendarId || ''}
+            onClose={() => setSettingsCalendarId(null)}
+          />
           <CreateCalendarModal
             isOpen={showCreateCalendar}
             onClose={() => {
@@ -1135,6 +1193,23 @@ export function Sidebar({
                 x={contextMenu.x}
                 y={contextMenu.y}
                 items={[
+                  isCalendarIsolated
+                    ? {
+                        label: t('views.sidebar.showAllCalendars'),
+                        dataComponent: 'calendar-show-all',
+                        onClick: () => {
+                          restoreCalendarVisibility()
+                          closeContextMenu()
+                        },
+                      }
+                    : {
+                        label: t('views.sidebar.isolateCalendar'),
+                        dataComponent: 'calendar-isolate',
+                        onClick: () => {
+                          isolateCalendar(contextMenu.calendarId)
+                          closeContextMenu()
+                        },
+                      },
                   {
                     label: calendars.find((c) => c.id === contextMenu.calendarId)?.showTasksInViews
                       ? t('views.sidebar.hideTasksInViews')
@@ -1190,6 +1265,16 @@ export function Sidebar({
                             if (calendar) {
                               setEditingId(calendar.id)
                               setEditName(calendar.name)
+                            }
+                            closeContextMenu()
+                          },
+                        },
+                        {
+                          label: t('views.sidebar.calendarSettings', { defaultValue: 'Settings' }),
+                          onClick: () => {
+                            const calendar = calendars.find((c) => c.id === contextMenu.calendarId)
+                            if (calendar) {
+                              setSettingsCalendarId(calendar.id)
                             }
                             closeContextMenu()
                           },

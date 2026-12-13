@@ -3,14 +3,15 @@ import { useState, useMemo, useEffect, useRef, useCallback, useId } from 'react'
 import { motion } from 'framer-motion'
 import { addDays, differenceInCalendarDays, format, parseISO } from 'date-fns'
 import { useTranslation } from 'react-i18next'
-import { pad2, toEventInstant, formatDisplayDate } from '@/lib/datetime'
 import {
-  formatHome,
-  homeDayKey,
-  homeTimezone,
-  parseHomeWall,
-  useHomeTimezone,
-} from '@/lib/homeTimezone'
+  pad2,
+  toEventInstant,
+  formatDisplayDate,
+  formatInZone,
+  parseWallClock,
+  zonedDayKey,
+} from '@/lib/datetime'
+import { formatHome, homeDayKey, homeTimezone, useHomeTimezone } from '@/lib/homeTimezone'
 import { createUuid } from '@/lib/uuid'
 import { calendarMutesReminders, useCalendarStore } from '@/store/calendarStore'
 import { useCalDAV } from '@/features/caldav/hooks/useCalDAV'
@@ -81,7 +82,7 @@ async function runNetworkWrites(writes: Array<() => Promise<void>>): Promise<voi
 
 export function EventModal(): JSX.Element | null {
   const { t } = useTranslation(['calendar', 'common'])
-  useHomeTimezone()
+  const homeZone = useHomeTimezone()
   const isModalOpen = useCalendarStore((state) => state.isModalOpen)
   const selectedEventId = useCalendarStore((state) => state.selectedEventId)
   const selectedDate = useCalendarStore((state) => state.selectedDate)
@@ -104,6 +105,8 @@ export function EventModal(): JSX.Element | null {
   const updateEvent = useCalendarStore((state) => state.updateEvent)
   const completeTask = useCalendarStore((state) => state.completeTask)
   const completeTaskOccurrence = useCalendarStore((state) => state.completeTaskOccurrence)
+  const completeTaskOccurrenceRolling = useCalendarStore((state) => state.completeTaskOccurrenceRolling)
+  const getCalendar = useCalendarStore((state) => state.getCalendar)
   const closeModal = useCalendarStore((state) => state.closeModal)
   const openModal = useCalendarStore((state) => state.openModal)
   const [isClosing, setIsClosing] = useState(false)
@@ -146,6 +149,7 @@ export function EventModal(): JSX.Element | null {
     createEvent: createCalDAVEvent,
     updateEvent: updateCalDAVEvent,
     saveRecurrenceOverride,
+    saveRollingTaskCompletion,
     deleteEvent: deleteCalDAVEvent,
   } = useCalDAV()
 
@@ -200,6 +204,17 @@ export function EventModal(): JSX.Element | null {
   const [startTime, setStartTime] = useState(initialState.startTime)
   const [endDate, setEndDate] = useState(initialState.endDate)
   const [endTime, setEndTime] = useState(initialState.endTime)
+  // #281 — zone the timed fields are typed in. null follows home. Changing it
+  // keeps the wall clocks as typed (09:00 stays 09:00, now in the new zone),
+  // which is what planning a trip in its local time wants.
+  const [formTimezone, setFormTimezone] = useState<string | null>(initialState.timezone)
+  const [newEventTimezoneOpen, setNewEventTimezoneOpen] = useState(false)
+  const formZone = formTimezone ?? homeZone
+  /** Instant of a naive form wall clock, read in the form zone. */
+  const parseFormWall = useCallback(
+    (naive: string): Date => parseWallClock(naive, formZone),
+    [formZone]
+  )
   const [isAllDay, setIsAllDay] = useState(initialState.isAllDay)
   const [calendarId, setCalendarId] = useState(initialState.calendarId)
   const [recurring, setRecurring] = useState<boolean>(initialState.recurring)
@@ -608,6 +623,8 @@ export function EventModal(): JSX.Element | null {
       setStartTime(formDefaults.startTime)
       setEndDate(formDefaults.endDate)
       setEndTime(formDefaults.endTime)
+      setFormTimezone(formDefaults.timezone)
+      setNewEventTimezoneOpen(false)
       setIsAllDay(
         pendingEventPrefill?.allDay !== undefined
           ? pendingEventPrefill.allDay
@@ -854,6 +871,9 @@ export function EventModal(): JSX.Element | null {
           completeTaskOccurrence,
           updateCalDAVEvent,
           saveRecurrenceOverride,
+          completeTaskOccurrenceRolling,
+          saveRollingTaskCompletion,
+          getCalendar,
         })
       } catch {
         // The CalDAV hook queues failed writes and surfaces their status.
@@ -865,6 +885,9 @@ export function EventModal(): JSX.Element | null {
       readOnlyTaskIds,
       saveRecurrenceOverride,
       updateCalDAVEvent,
+      completeTaskOccurrenceRolling,
+      saveRollingTaskCompletion,
+      getCalendar,
     ]
   )
 
@@ -957,12 +980,14 @@ export function EventModal(): JSX.Element | null {
 
     const localStart = isAllDay ? `${startDate}T00:00:00` : `${startDate}T${startTime}:00`
     const localEnd = isAllDay ? `${endDate}T23:59:59` : `${endDate}T${endTime}:00`
-    const existingStart = formatHome(
+    const existingStart = formatInZone(
       toEventInstant(existingEventForMode.start, existingEventForMode.timezone),
+      formZone,
       "yyyy-MM-dd'T'HH:mm:ss"
     )
-    const existingEnd = formatHome(
+    const existingEnd = formatInZone(
       toEventInstant(existingEventForMode.end, existingEventForMode.timezone),
+      formZone,
       "yyyy-MM-dd'T'HH:mm:ss"
     )
 
@@ -972,6 +997,7 @@ export function EventModal(): JSX.Element | null {
       location !== (existingEventForMode.location || '') ||
       localStart !== existingStart ||
       localEnd !== existingEnd ||
+      (!isAllDay && formTimezone !== initialState.timezone) ||
       isAllDay !== existingEventForMode.isAllDay ||
       recurrenceChanged ||
       travelDuration !== existingEventForMode.travelDuration ||
@@ -995,6 +1021,9 @@ export function EventModal(): JSX.Element | null {
     endDate,
     endTime,
     isAllDay,
+    formZone,
+    formTimezone,
+    initialState.timezone,
     dueDate,
     effectiveTaskStart,
     dueTime,
@@ -1043,12 +1072,12 @@ export function EventModal(): JSX.Element | null {
     // trip the endMs <= startMs check below and permanently disable Save.
     if (isTaskMode) return false
     if (!isAllDay) {
-      const startMs = parseHomeWall(`${startDate}T${startTime}:00`).getTime()
-      const endMs = parseHomeWall(`${endDate}T${endTime}:00`).getTime()
+      const startMs = parseFormWall(`${startDate}T${startTime}:00`).getTime()
+      const endMs = parseFormWall(`${endDate}T${endTime}:00`).getTime()
       return endMs <= startMs
     }
     return endDate < startDate
-  }, [isTaskMode, isAllDay, startDate, startTime, endDate, endTime])
+  }, [isTaskMode, isAllDay, startDate, startTime, endDate, endTime, parseFormWall])
 
   const handleSubmit = (e: React.FormEvent): void => {
     e.preventDefault()
@@ -1148,11 +1177,13 @@ export function EventModal(): JSX.Element | null {
       // user chose, at the wall time they chose, and it exports as
       // `DTSTART;TZID=…` so other CalDAV clients agree with us.
       //
-      // Only stamped when the item does not already carry a zone. An item
-      // synced with a foreign TZID keeps today's behaviour: the form shows its
-      // times in the home zone, so writing them back as a wall clock would
-      // silently re-read them in the foreign zone. Those stay real instants,
-      // which createIcalDateTime converts to the event zone on write.
+      // #281 — the form's wall clocks are in `formZone`: the zone the user
+      // picked, the event's own TZID when it opened with a usable one, or home.
+      // Those are stamped as-is. The one item left on instants is a timed
+      // event whose stored TZID this browser cannot resolve (the form fell
+      // back to home fields): its zone stays, and createIcalDateTime converts
+      // the instant to it on write. Tasks never take a picked zone — the due
+      // editor works in home.
       const editedStoredEvent = isEditing
         ? events.find((event) => event.id === selectedEventId) ||
           (originalEventId ? events.find((event) => event.id === originalEventId) : undefined)
@@ -1160,11 +1191,14 @@ export function EventModal(): JSX.Element | null {
       // Tasks carry their all-day-ness in `dueAllDay`, which is also what the
       // written `isAllDay` resolves to below.
       const effectiveAllDay = isTaskMode ? dueAllDay : isAllDay
-      const stampDeviceZone = !effectiveAllDay && !editedStoredEvent?.timezone
-      const eventTimezone = stampDeviceZone ? homeTimezone() : editedStoredEvent?.timezone
+      const pickedZone = isTaskMode ? null : formTimezone
+      const stampDeviceZone = !effectiveAllDay && (!!pickedZone || !editedStoredEvent?.timezone)
+      const eventTimezone = stampDeviceZone
+        ? (pickedZone ?? homeTimezone())
+        : editedStoredEvent?.timezone
       /** A timed wall clock in the form's zone, stored in the item's own frame. */
       const storeTimed = (localWall: string): string =>
-        stampDeviceZone ? localWall : parseHomeWall(localWall).toISOString()
+        stampDeviceZone ? localWall : parseFormWall(localWall).toISOString()
 
       const startDateTime = isAllDay ? `${startDate}T00:00:00` : storeTimed(localStart)
       const endDateTime = isAllDay ? `${endDate}T00:00:00` : storeTimed(localEnd)
@@ -1228,9 +1262,20 @@ export function EventModal(): JSX.Element | null {
         const occurrenceKey = originalEventId
           ? getOccurrenceStart(selectedStoredEvent, selectedEventId, originalEventId)
           : undefined
-        const occDateStr = occurrenceKey?.split('T')[0] || startDate
+        let occDateStr = occurrenceKey?.split('T')[0] || startDate
+        if (occurrenceKey && !isTaskMode && !isAllDay) {
+          // Expanded ids carry UTC instants, while the editor uses the event's
+          // local date. Existing overrides already have their own form date.
+          const sourceZone = initialState.timezone ?? homeZone
+          occDateStr = selectedStoredEvent?.recurrenceId
+            ? startDate
+            : zonedDayKey(
+                toEventInstant(occurrenceKey, initialState.timezone ?? undefined),
+                sourceZone
+              )
+        }
         const durationMs = stampDeviceZone
-          ? parseHomeWall(endDateTime).getTime() - parseHomeWall(startDateTime).getTime()
+          ? parseFormWall(endDateTime).getTime() - parseFormWall(startDateTime).getTime()
           : new Date(endDateTime).getTime() - new Date(startDateTime).getTime()
         const occStartDateTime = isTaskMode
           ? `${occDateStr}T${taskTime}`
@@ -1251,12 +1296,12 @@ export function EventModal(): JSX.Element | null {
           occEndDateTime = `${endD.toISOString().split('T')[0]}T00:00:00`
         } else if (stampDeviceZone) {
           // Wall-clock frame: add the duration to the instant, then read it
-          // back as a home-zone wall clock so a DST transition inside the
-          // occurrence does not shift the stored end by an hour.
+          // back as a wall clock in the event zone so a DST transition inside
+          // the occurrence does not shift the stored end by an hour.
           const occEnd = new Date(
             toEventInstant(occStartDateTime, eventTimezone).getTime() + durationMs
           )
-          occEndDateTime = formatHome(occEnd, "yyyy-MM-dd'T'HH:mm:ss")
+          occEndDateTime = formatInZone(occEnd, formZone, "yyyy-MM-dd'T'HH:mm:ss")
         } else {
           occEndDateTime = new Date(new Date(occStartDateTime).getTime() + durationMs).toISOString()
         }
@@ -1964,9 +2009,12 @@ export function EventModal(): JSX.Element | null {
 
                 {!isTaskMode && (
                   <EventFormFields
-                    eventTimezone={
-                      events.find((event) => event.id === (originalEventId ?? selectedEventId))
-                        ?.timezone
+                    formTimezone={formZone}
+                    homeTimezone={homeZone}
+                    onFormTimezoneChange={setFormTimezone}
+                    showTimezone={isEditing || newEventTimezoneOpen}
+                    onTimezoneToggle={
+                      isEditing ? undefined : () => setNewEventTimezoneOpen((open) => !open)
                     }
                     isAllDay={isAllDay}
                     onIsAllDayChange={setIsAllDay}
@@ -2026,8 +2074,16 @@ export function EventModal(): JSX.Element | null {
                     onAttendeesChange={setAttendees}
                     organizer={organizer}
                     editingEvent={existingEventForMode ?? undefined}
-                    startIso={isAllDay ? `${startDate}T00:00:00` : `${startDate}T${startTime}:00`}
-                    endIso={isAllDay ? `${endDate}T23:59:59` : `${endDate}T${endTime}:00`}
+                    startIso={
+                      isAllDay
+                        ? `${startDate}T00:00:00`
+                        : parseFormWall(`${startDate}T${startTime}:00`).toISOString()
+                    }
+                    endIso={
+                      isAllDay
+                        ? `${endDate}T23:59:59`
+                        : parseFormWall(`${endDate}T${endTime}:00`).toISOString()
+                    }
                     excludeEventId={originalEventId ?? selectedEventId ?? undefined}
                     onDraftChange={setHasDraft}
                   />

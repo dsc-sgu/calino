@@ -1,5 +1,6 @@
 import { useState, useCallback, useContext, useEffect, useMemo } from 'react'
 import { addDays } from 'date-fns'
+import type { RollingWritePlan } from '@/types'
 import type { CalendarEvent } from '@/types'
 import {
   showToast,
@@ -22,7 +23,7 @@ import type {
   PendingChange,
   ServerSubscription,
 } from '../types'
-import { unwrapFetchEvents } from '../client/CalDAVClient'
+import { davUrlKey, unwrapFetchEvents } from '../client/CalDAVClient'
 import { createCalendarBackend } from '../client/createBackend'
 import type { CalendarBackend } from '../client/CalendarBackend'
 import {
@@ -104,6 +105,23 @@ const inFlightDeletes = new Set<string>()
 // the same account each reconcile against stale state. Callers get the existing
 // promise instead of starting a second run.
 const inFlightSyncs = new Map<string, Promise<void>>()
+
+const rollingWriteQueues = new Map<string, Promise<unknown>>()
+
+function enqueueRollingWrite<T>(key: string, task: () => Promise<T>): Promise<T> {
+  const previous = rollingWriteQueues.get(key) ?? Promise.resolve()
+  const result = previous.then(task, task)
+  const settled = result.then(
+    () => undefined,
+    () => undefined
+  )
+  rollingWriteQueues.set(key, settled)
+  void settled.then(() => {
+    if (rollingWriteQueues.get(key) === settled) rollingWriteQueues.delete(key)
+  })
+  return result
+}
+
 
 /**
  * Resources already reported as unreadable, as `calendarId|hrefKey`. They are
@@ -369,6 +387,7 @@ function tracked<A extends unknown[], R>(
 
 export interface AddAccountOptions extends ConnectionOptions {
   onProtocolDetected?: (protocol: CalendarProtocol) => void
+  provisioned?: boolean
 }
 
 export interface UseCalDAVReturn {
@@ -403,6 +422,7 @@ export interface UseCalDAVReturn {
   createEvent: (calendarId: string, event: CalendarEvent) => Promise<void>
   updateEvent: (calendarId: string, event: CalendarEvent) => Promise<void>
   createEventGroup: (calendarId: string, events: CalendarEvent[]) => Promise<void>
+  saveRollingTaskCompletion: (calendarId: string, plan: RollingWritePlan) => Promise<void>
   saveRecurrenceOverride: (
     calendarId: string,
     master: CalendarEvent,
@@ -1040,6 +1060,17 @@ export function useCalDAVInstance(): UseCalDAVReturn {
 
         const discoveredUrl = probe.resolvedUrl ?? serverUrl.replace(/\/$/, '')
 
+        if (
+          options.provisioned &&
+          storage
+            .getAllAccounts()
+            .some((account) => account.serverUrl === discoveredUrl && account.username === username)
+        ) {
+          setSyncState((prev) => ({ ...prev, status: 'idle' }))
+          useCalDAVSyncStore.getState().setStatus('idle')
+          return
+        }
+
         const credential = await saveCredentials({
           serverUrl: discoveredUrl,
           username,
@@ -1068,6 +1099,7 @@ export function useCalDAVInstance(): UseCalDAVReturn {
           proxyUrl: proxyUrl || null,
           username,
           credentialId: credential.id,
+          ...(options.provisioned ? { provisionedServerUrl: serverUrl } : {}),
         })
         await rememberCalendarUser(client, newAccount.id)
 
@@ -1425,66 +1457,6 @@ export function useCalDAVInstance(): UseCalDAVReturn {
     [applyEventChanges]
   )
 
-  // Auto-connect to preconfigured accounts when unlocked
-  const isUnlocked = useConfigStore((state) => state.isUnlocked)
-  const hasPreconfiguredAccounts = useConfigStore((state) => state.hasPreconfiguredAccounts)
-
-  useEffect(() => {
-    if (!isUnlocked || !hasPreconfiguredAccounts || autoConnectDone) {
-      return
-    }
-
-    const { config, getDecryptedCredentials } = useConfigStore.getState()
-    if (!config) return
-
-    // Mark immediately to prevent any re-runs across all hook instances
-    autoConnectDone = true
-
-    const existingAccounts = storage.getAllAccounts()
-    const decrypted = getDecryptedCredentials()
-
-    // Run sequentially to avoid localStorage race conditions in saveCredentials
-    const connectAccounts = async (): Promise<void> => {
-      let connected = 0
-      for (let i = 0; i < decrypted.length; i++) {
-        const credential = decrypted[i]
-        const accountName = config.accounts[i]?.name ?? credential.username
-
-        // Skip if already connected (dedup by URL + username)
-        const alreadyConnected = existingAccounts.some(
-          (a) => a.serverUrl === credential.url && a.username === credential.username
-        )
-        if (alreadyConnected) continue
-
-        console.log(`[CalDAV] Auto-connecting to preconfigured account: ${accountName}`)
-        try {
-          await addAccount(
-            credential.url,
-            credential.username,
-            credential.password,
-            accountName,
-            undefined,
-            credential.customHeaders
-          )
-          connected++
-        } catch (err) {
-          console.error(`[CalDAV] Failed to auto-connect ${accountName}:`, err)
-        }
-      }
-
-      // Remove the default offline calendar if we connected at least one account
-      if (connected > 0) {
-        const { calendars, events, deleteCalendar } = useCalendarStore.getState()
-        const offlineCal = calendars.find((c) => c.id === 'default')
-        if (offlineCal && !events.some((e) => e.calendarId === 'default')) {
-          deleteCalendar('default')
-        }
-      }
-    }
-    connectAccounts()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isUnlocked, hasPreconfiguredAccounts])
-
   const removeAccount = useCallback(async (accountId: string): Promise<void> => {
     const account = storage.getAccountById(accountId)
     if (account) {
@@ -1575,6 +1547,24 @@ export function useCalDAVInstance(): UseCalDAVReturn {
             reconcileServerSubscriptions(accountId, found, account.proxyUrl)
           }
 
+          // Who shares each calendar, offered as attendees. A failed listing
+          // leaves the owners already known untouched.
+          let owners: Map<string, { email: string; name?: string }> | null = null
+          if (client.fetchCalendarOwners) {
+            try {
+              owners = new Map(
+                (await client.fetchCalendarOwners()).map((owner) => [
+                  davUrlKey(owner.calendarUrl),
+                  { email: owner.address.toLowerCase(), name: owner.displayName },
+                ])
+              )
+            } catch (error) {
+              console.warn('[CalDAV] Could not list calendar owners:', error)
+            }
+          }
+          const ownerOf = (url: string): { owner?: { email: string; name?: string } } =>
+            owners ? { owner: owners.get(davUrlKey(url)) } : {}
+
           const storedByUrl = new Map(accountCalendars.map((calendar) => [calendar.url, calendar]))
           const serverUrls = new Set(serverCalendars.map((calendar) => calendar.url))
           const discoveredCalendars = accountCalendars.filter((calendar) =>
@@ -1604,7 +1594,10 @@ export function useCalDAVInstance(): UseCalDAVReturn {
                 isSubscribed: serverCalendar.isSubscribed,
                 calendarOrder: serverCalendar.calendarOrder,
               }
-              storage.updateCalendar(storedCalendar.id, updates)
+              storage.updateCalendar(storedCalendar.id, {
+                ...updates,
+                ...ownerOf(serverCalendar.url),
+              })
               storeUpdateCalendar(storedCalendar.id, updates)
               freshCursors.set(storedCalendar.id, {
                 ctag: serverCalendar.ctag,
@@ -1617,7 +1610,13 @@ export function useCalDAVInstance(): UseCalDAVReturn {
             // first pass below is a full fetch. Persisting the server's token
             // here would make this sync's own skip check believe we are
             // already up to date with a calendar we hold nothing from.
-            const newCalendar = { ...serverCalendar, accountId, ctag: null, syncToken: null }
+            const newCalendar = {
+              ...serverCalendar,
+              ...ownerOf(serverCalendar.url),
+              accountId,
+              ctag: null,
+              syncToken: null,
+            }
             storage.saveCalendar(newCalendar)
             discoveredCalendars.push(newCalendar)
             freshCursors.set(serverCalendar.id, {
@@ -2249,6 +2248,9 @@ export function useCalDAVInstance(): UseCalDAVReturn {
           serverUrl: resolvedUrl,
           username: updates.username,
           proxyUrl,
+          ...(updates.serverUrl !== account.serverUrl || updates.username !== account.username
+            ? { provisionedServerUrl: undefined }
+            : {}),
           // A different principal is a different user: forget the old one's
           // address so the sync below asks again.
           ...(principalChanged
@@ -2324,6 +2326,95 @@ export function useCalDAVInstance(): UseCalDAVReturn {
     },
     [syncAccount, storeAddCalendar, storeDeleteCalendar]
   )
+
+  // Auto-connect to preconfigured accounts when unlocked
+  const isUnlocked = useConfigStore((state) => state.isUnlocked)
+  const hasPreconfiguredAccounts = useConfigStore((state) => state.hasPreconfiguredAccounts)
+
+  useEffect(() => {
+    if (!isUnlocked || !hasPreconfiguredAccounts || autoConnectDone) {
+      return
+    }
+
+    const { config, getDecryptedCredentials } = useConfigStore.getState()
+    if (!config) return
+
+    // Mark immediately to prevent any re-runs across all hook instances
+    autoConnectDone = true
+
+    const decrypted = getDecryptedCredentials()
+
+    // Run sequentially to avoid localStorage race conditions in saveCredentials
+    const connectAccounts = async (): Promise<void> => {
+      let connected = 0
+      for (let i = 0; i < decrypted.length; i++) {
+        const credential = decrypted[i]
+        const accountName = config.accounts[i]?.name ?? credential.username
+
+        try {
+          const accounts = storage.getAllAccounts()
+          const managed = accounts.find(
+            (account) =>
+              account.provisionedServerUrl === credential.url &&
+              account.username === credential.username
+          )
+          if (managed) {
+            const current = await getCredentialById(managed.credentialId)
+            const headers = credential.customHeaders ?? {}
+            const oldHeaders = current?.customHeaders ?? {}
+            const headersChanged =
+              Object.keys(headers).length !== Object.keys(oldHeaders).length ||
+              Object.entries(headers).some(([name, value]) => oldHeaders[name] !== value)
+            if (
+              current?.password !== credential.password ||
+              headersChanged ||
+              managed.name !== accountName
+            ) {
+              await updateAccount(managed.id, {
+                name: accountName,
+                serverUrl: managed.serverUrl,
+                username: managed.username,
+                password: credential.password,
+                proxyUrl: managed.proxyUrl,
+                customHeaders: headers,
+              })
+            }
+            continue
+          }
+          if (
+            accounts.some(
+              (account) =>
+                account.serverUrl === credential.url && account.username === credential.username
+            )
+          )
+            continue
+
+          await addAccount(
+            credential.url,
+            credential.username,
+            credential.password,
+            accountName,
+            undefined,
+            credential.customHeaders,
+            { provisioned: true }
+          )
+          if (storage.getAllAccounts().length > accounts.length) connected++
+        } catch (err) {
+          console.error(`[CalDAV] Failed to apply preconfigured account ${accountName}:`, err)
+        }
+      }
+
+      // Remove the default offline calendar if we connected at least one account
+      if (connected > 0) {
+        const { calendars, events, deleteCalendar } = useCalendarStore.getState()
+        const offlineCal = calendars.find((c) => c.id === 'default')
+        if (offlineCal && !events.some((e) => e.calendarId === 'default')) {
+          deleteCalendar('default')
+        }
+      }
+    }
+    connectAccounts()
+  }, [addAccount, updateAccount, isUnlocked, hasPreconfiguredAccounts])
 
   const syncAll = useCallback(async (): Promise<void> => {
     // One account failing must not prevent the rest from syncing: runSyncAccount
@@ -2632,6 +2723,147 @@ export function useCalDAVInstance(): UseCalDAVReturn {
     },
     [storeAddEvent, storeDeleteEvent, storeUpdateEvent]
   )
+
+
+  const saveRollingTaskCompletionFn = useCallback(
+    (calendarId: string, plan: RollingWritePlan): Promise<void> => {
+      const allCalendars = storage.getAllCalendars()
+      const allAccounts = storage.getAllAccounts()
+      const calendar = allCalendars.find((item) => item.id === calendarId)
+      const account = allAccounts.find((item) => item.id === calendar?.accountId)
+
+      const uid = plan.master.uid || plan.master.id
+      const masterWithSequence = {
+        ...plan.master,
+        uid,
+        sequence: (plan.master.sequence ?? 0) + 1,
+      }
+      const copy =
+        plan.kind === 'roll'
+          ? { ...plan.completedCopy, uid: plan.completedCopy.uid || plan.completedCopy.id }
+          : null
+      const convertedOverrides = plan.convertedOverrides.map((converted) => ({
+        ...converted,
+        uid: converted.uid || converted.id,
+      }))
+
+      // Local-only calendars have no remote resource to update.
+      if (!calendar) {
+        storeUpdateEvent(plan.master.id, masterWithSequence)
+        for (const eventId of plan.removedOverrideIds) storeDeleteEvent(eventId)
+        if (copy) storeAddEvent(copy)
+        for (const converted of convertedOverrides) storeAddEvent(converted)
+        return Promise.resolve()
+      }
+      if (!account) return Promise.reject(new Error('Calendar account not found'))
+
+      storeUpdateEvent(plan.master.id, { ...masterWithSequence, syncStatus: 'pending' })
+      for (const eventId of plan.removedOverrideIds) storeDeleteEvent(eventId)
+      if (copy) storeAddEvent({ ...copy, syncStatus: 'pending' })
+      for (const converted of convertedOverrides) storeAddEvent({ ...converted, syncStatus: 'pending' })
+
+      return enqueueRollingWrite(`${calendarId}|${plan.master.id}`, async () => {
+        const credential = await getCredentialById(account.credentialId)
+        if (!credential) throw new Error('Credentials not found')
+
+        // Read the href/etag now rather than from the plan: an earlier queued
+        // completion of this master may have just created or rewritten the
+        // resource, and PUTting against the stale etag would 412.
+        const state = useCalendarStore.getState()
+        const liveMaster = state.events.find((event) => event.id === plan.master.id)
+        const masterForWrite = {
+          ...masterWithSequence,
+          resourceHref: liveMaster?.resourceHref ?? masterWithSequence.resourceHref,
+          etag: liveMaster?.etag ?? masterWithSequence.etag,
+        }
+        const existingOverrides = state.events.filter(
+          (event) =>
+            event.id !== copy?.id &&
+            !plan.removedOverrideIds.includes(event.id) &&
+            !convertedOverrides.some((converted) => converted.id === event.id) &&
+            event.calendarId === calendarId &&
+            Boolean(event.recurrenceId) &&
+            (event.uid === uid || event.recurrenceMasterId === plan.master.id)
+        )
+        const groupedEvents = withResourceSiblings(
+          [masterForWrite, ...existingOverrides],
+          state.events,
+          masterForWrite.resourceHref,
+          plan.removedOverrideIds
+        )
+
+        const client = await createCalendarBackend(
+          account.serverUrl,
+          credential,
+          account.proxyUrl,
+          account.protocol
+        )
+        const engine = new SyncEngine(client, calendarId)
+
+        let failure: unknown = null
+        try {
+          const written = await engine.updateEventGroup(groupedEvents, masterForWrite.etag ?? '')
+          for (const groupedEvent of groupedEvents) {
+            storeUpdateEvent(groupedEvent.id, {
+              resourceHref: written.url,
+              etag: written.etag,
+              syncStatus: 'synced',
+            })
+          }
+        } catch (error) {
+          // Same contract as the override write: the change is already local, so
+          // queue it for replay instead of letting a dropped connection lose it.
+          failure = error
+          storeUpdateEvent(plan.master.id, { syncStatus: 'pending' })
+
+          const queued =
+            useCalendarStore.getState().events.find((event) => event.id === plan.master.id) ??
+            masterWithSequence
+          storage.addPendingChange({
+            type: 'update',
+            eventId: plan.master.id,
+            calendarId,
+            data: JSON.stringify(queued),
+          })
+          setSyncState((prev) => ({ ...prev, pendingChanges: prev.pendingChanges + 1 }))
+        }
+
+        // The completed copy and any converted legacy overrides are new
+        // single-VTODO resources, each created on its own so one failure is
+        // queued without losing the others.
+        const newStandaloneEvents = [...(copy ? [copy] : []), ...convertedOverrides]
+        for (const standalone of newStandaloneEvents) {
+          try {
+            const created = await engine.pushEvent(standalone)
+            storeUpdateEvent(standalone.id, {
+              resourceHref: created.url,
+              etag: created.etag,
+              syncStatus: 'synced',
+            })
+          } catch (error) {
+            failure ??= error
+            storeUpdateEvent(standalone.id, { syncStatus: 'pending' })
+            storage.addPendingChange({
+              type: 'create',
+              eventId: standalone.id,
+              calendarId,
+              data: JSON.stringify(standalone),
+            })
+            setSyncState((prev) => ({ ...prev, pendingChanges: prev.pendingChanges + 1 }))
+          }
+        }
+
+        if (failure) {
+          showToast(i18n.t('errors:sync.genericSyncRetry'))
+          throw failure
+        }
+
+        storage.updateAccountLastSync(account.id)
+      })
+    },
+    [storeAddEvent, storeDeleteEvent, storeUpdateEvent]
+  )
+
 
   const updateEventFn = useCallback(
     async (calendarId: string, event: CalendarEvent): Promise<void> => {
@@ -3108,9 +3340,9 @@ export function useCalDAVInstance(): UseCalDAVReturn {
         )
         const engine = new SyncEngine(client, event.calendarId)
 
-        if (event.etag) {
+        if (event.resourceHref || event.etag) {
           // Event previously existed on server; update it
-          const { url, etag } = await engine.updateEvent(event, event.etag)
+          const { url, etag } = await engine.updateEvent(event, event.etag ?? '')
           storeUpdateEvent(event.id, { resourceHref: url, etag, syncStatus: 'synced' })
         } else {
           // Event is new; create it
@@ -3122,7 +3354,7 @@ export function useCalDAVInstance(): UseCalDAVReturn {
       } catch {
         // Failed again; store a pending change for background retry
         storage.addPendingChange({
-          type: event.etag ? 'update' : 'create',
+          type: event.resourceHref || event.etag ? 'update' : 'create',
           eventId: event.id,
           calendarId: event.calendarId,
           data: JSON.stringify(event),
@@ -3281,6 +3513,10 @@ export function useCalDAVInstance(): UseCalDAVReturn {
     () => tracked(i18n.t('caldav:progress.savingEvent'), saveRecurrenceOverrideFn),
     [saveRecurrenceOverrideFn]
   )
+  const trackedSaveRollingTaskCompletion = useMemo(
+    () => tracked(i18n.t('caldav:progress.savingEvent'), saveRollingTaskCompletionFn),
+    [saveRollingTaskCompletionFn]
+  )
   const trackedDeleteEvent = useMemo(
     () => tracked(i18n.t('caldav:progress.deletingEvent'), deleteEventFn),
     [deleteEventFn]
@@ -3316,6 +3552,7 @@ export function useCalDAVInstance(): UseCalDAVReturn {
     createEventGroup: trackedCreateEventGroup,
     updateEvent: trackedUpdateEvent,
     saveRecurrenceOverride: trackedSaveRecurrenceOverride,
+    saveRollingTaskCompletion: trackedSaveRollingTaskCompletion,
     deleteEvent: trackedDeleteEvent,
     deleteEventByHref: trackedDeleteEventByHref,
     retryAllFailedSyncs,

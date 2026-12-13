@@ -103,6 +103,17 @@ test.describe('diagnostics against a real server', () => {
     await expect(page.locator('[data-summary]')).toHaveAttribute('data-summary', 'degraded')
   })
 
+  test('a correctly configured SabreDAV server root raises no warnings', async ({ page }) => {
+    // Davis, Baïkal and Nextcloud: Allow never lists MKCALENDAR on an existing
+    // URL, and a server root lists only folders, which carry no ETag. The
+    // check follows discovery down to an event and reads its ETag instead.
+    await diagnoseSeededAccount(page, '/sabre/')
+
+    await expect(check(page, 'allow-methods')).toHaveAttribute('data-status', 'pass')
+    await expect(check(page, 'expose-etag')).toHaveAttribute('data-status', 'pass')
+    await expect(page.locator('[data-summary]')).toHaveAttribute('data-summary', 'ok')
+  })
+
   test('reports rejected credentials as an auth problem', async ({ page }) => {
     await diagnoseSeededAccount(page, '/401/')
 
@@ -116,6 +127,19 @@ test.describe('diagnostics against a real server', () => {
     await page.locator('[data-action="run-write-test"]').click()
     await expect(check(page, 'write-roundtrip')).toBeVisible({ timeout: 30_000 })
     await expect(check(page, 'write-roundtrip')).toHaveAttribute('data-status', 'pass')
+  })
+
+  test('at a server root the write test uses one of the account’s calendars', async ({ page }) => {
+    // The account URL is a SabreDAV root, which accepts no PUT itself; the
+    // test runs against the account's (default) Personal calendar instead.
+    await diagnoseSeededAccount(page, '/sabre/')
+
+    await page.locator('[data-action="run-write-test"]').click()
+    await expect(check(page, 'write-roundtrip')).toBeVisible({ timeout: 30_000 })
+    await expect(check(page, 'write-roundtrip')).toHaveAttribute('data-status', 'pass')
+    // The result names the calendar it wrote to.
+    await check(page, 'write-roundtrip').getByRole('button').click()
+    await expect(check(page, 'write-roundtrip')).toContainText('“Personal”')
   })
 
   test('copying the report leaves out the credentials', async ({ page, context, browserName }) => {

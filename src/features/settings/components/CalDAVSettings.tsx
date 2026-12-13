@@ -5,13 +5,17 @@ import { SettingsPageHeading } from './SettingsPageHeading'
 import { useCalDAV } from '@/features/caldav/hooks/useCalDAV'
 import { connectionErrorMessage } from '@/features/caldav/client/errorMessages'
 import { getCredentialById } from '@/features/caldav/client/credentials'
-import type { DiagnosticsOptions } from '@/features/caldav/client/diagnostics'
+import {
+  pickWriteTestCollection,
+  type DiagnosticsOptions,
+} from '@/features/caldav/client/diagnostics'
 import type { CalDAVAccount } from '@/features/caldav/types'
 import { DiagnosticsPanel } from './DiagnosticsPanel'
 import { AddCalendarModal } from '@/features/calendar/components/AddCalendarModal'
 import { SubscribeCalendarModal } from '@/features/calendar/components/SubscribeCalendarModal'
 import { useWebcalSubscriptions } from '@/features/webcal/hooks/useWebcalSubscriptions'
 import type { WebcalSubscription } from '@/features/webcal/types'
+import { useConfigStore } from '@/store/configStore'
 import styles from './Settings.module.css'
 
 interface TestState {
@@ -22,6 +26,8 @@ interface TestState {
 
 export function CalDAVSettings({ searchControl }: { searchControl?: JSX.Element }): JSX.Element {
   const { t } = useTranslation('settings')
+  const runtimeSignIn = useConfigStore((state) => state.runtimeSignIn)
+  const setRuntimeSignInOpen = useConfigStore((state) => state.setRuntimeSignInOpen)
   const [isAddingAccount, setIsAddingAccount] = useState(false)
   const [editingAccount, setEditingAccount] = useState<CalDAVAccount | null>(null)
   // Keyed by account id so testing one account never shows a spinner on another.
@@ -36,7 +42,7 @@ export function CalDAVSettings({ searchControl }: { searchControl?: JSX.Element 
     options: Omit<DiagnosticsOptions, 'includeWriteTest' | 'onProgress'>
   } | null>(null)
 
-  const { accounts, removeAccount, testAccount } = useCalDAV()
+  const { accounts, calendars, removeAccount, testAccount } = useCalDAV()
   const {
     subscriptions,
     addSubscription,
@@ -110,6 +116,9 @@ export function CalDAVSettings({ searchControl }: { searchControl?: JSX.Element 
         customHeaders: credential.customHeaders,
         proxyUrl: account.proxyUrl,
         protocol: account.protocol ?? 'caldav',
+        writeTestCollection: pickWriteTestCollection(
+          calendars.filter((c) => c.accountId === account.id)
+        ),
       },
     })
   }
@@ -177,6 +186,15 @@ export function CalDAVSettings({ searchControl }: { searchControl?: JSX.Element 
 
       <div className={styles.group} data-component="connected-accounts">
         <div className={styles.groupLabel}>{t('caldav.connectedAccounts')}</div>
+        {runtimeSignIn === 'dismissed' && (
+          <button
+            type="button"
+            className={styles.connectBtn}
+            onClick={() => setRuntimeSignInOpen(true)}
+          >
+            {t('hostedConfigSignIn.title')}
+          </button>
+        )}
         {accounts.map((account) => {
           const test = testStates[account.id]
           return (

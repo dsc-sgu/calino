@@ -7,6 +7,7 @@ import {
   parseICALData,
   parseICALEvent,
   parseICALTask,
+  parseICALJournal,
   taskToICAL,
   parseICALDataAsync,
   parseICALDataAsyncWithStatus,
@@ -22,6 +23,18 @@ import { ensureZoneRegisteredAsync } from '@/lib/timezoneRegistry'
 
 describe('iCalendarAdapter', () => {
   describe('eventToICAL', () => {
+    it.each(['UTC', 'GMT', 'Z'])('writes %s as UTC instants without a VTIMEZONE', (timezone) => {
+      const ics = eventToICAL({
+        id: 'utc', title: 'UTC event', calendarId: 'work', timezone, isAllDay: false,
+        start: '2026-12-11T08:00:00', end: '2026-12-11T10:00:00+01:00',
+        excludedDates: ['2026-12-18T08:00:00'],
+      })
+      expect(ics).toContain('DTSTART:20261211T080000Z')
+      expect(ics).toContain('DTEND:20261211T090000Z')
+      expect(ics).toContain('EXDATE:20261218T080000Z')
+      expect(ics).not.toMatch(/;TZID=|BEGIN:VTIMEZONE/i)
+    })
+
     it('converts basic event to iCal format', () => {
       const event: CalendarEvent = {
         id: 'test-id-123',
@@ -2560,5 +2573,39 @@ END:VCALENDAR`
       expect(parseICALEvent(combined, 'cal-1')).toHaveLength(1)
       expect(parseICALTask(combined, 'cal-1')).toHaveLength(1)
     })
+  })
+})
+
+describe('client PRODID', () => {
+  const wrap = (body: string): string =>
+    [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:+//IDN tasks.org//android-151202//EN',
+      body,
+      'END:VCALENDAR',
+      '',
+    ].join('\r\n')
+
+  it('is kept on tasks, for the rolling-completion prompt', () => {
+    const ics = wrap(
+      'BEGIN:VTODO\r\nUID:t1\r\nDTSTAMP:20260101T000000Z\r\nSUMMARY:Task\r\nEND:VTODO'
+    )
+    expect(parseICALTask(ics, 'cal-1')[0].clientProdid).toBe('+//IDN tasks.org//android-151202//EN')
+  })
+
+  it('is not stored on events or journals, which would only bloat what is persisted', () => {
+    const event = wrap(
+      'BEGIN:VEVENT\r\nUID:e1\r\nDTSTAMP:20260101T000000Z\r\nDTSTART:20260303T100000Z\r\nDTEND:20260303T110000Z\r\nSUMMARY:Event\r\nEND:VEVENT'
+    )
+    const journal = wrap(
+      'BEGIN:VJOURNAL\r\nUID:j1\r\nDTSTAMP:20260101T000000Z\r\nDTSTART;VALUE=DATE:20260303\r\nSUMMARY:Entry\r\nEND:VJOURNAL'
+    )
+    const parsedEvent = parseICALEvent(event, 'cal-1')
+    const parsedJournal = parseICALJournal(journal, 'cal-1')
+    expect(parsedEvent).toHaveLength(1)
+    expect(parsedJournal).toHaveLength(1)
+    expect(parsedEvent[0].clientProdid).toBeUndefined()
+    expect(parsedJournal[0].clientProdid).toBeUndefined()
   })
 })

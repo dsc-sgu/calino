@@ -58,7 +58,10 @@ test.describe('attendees and scheduling', () => {
     ])
 
     await page.goto('/week')
-    await page.locator('[data-component="event-card"]', { hasText: 'Design Review' }).first().click()
+    await page
+      .locator('[data-component="event-card"]', { hasText: 'Design Review' })
+      .first()
+      .click()
 
     const button = page
       .locator('[data-component="event-preview"] [data-component="email-attendees-btn"]')
@@ -114,7 +117,9 @@ test.describe('attendees and scheduling', () => {
     )
   })
 
-  test('lets you add and remove guests on a long list without implying availability', async ({ page }) => {
+  test('lets you add and remove guests on a long list without implying availability', async ({
+    page,
+  }) => {
     const day = todayLocal()
     await seedEvents(page, [
       {
@@ -136,13 +141,23 @@ test.describe('attendees and scheduling', () => {
     await page.locator('[data-component="event-advanced-toggle"]').click()
 
     const attendeeInput = page.getByLabel('Add attendee email')
+    const first = page.getByText('guest0@example.org', { exact: true }).last()
+    const field = (await attendeeInput.boundingBox())!
+    expect(field.y + field.height).toBeLessThanOrEqual((await first.boundingBox())!.y)
+    const list = page.locator('[data-component="attendee-list"]')
+    expect(await list.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true)
     await attendeeInput.fill('stranger@elsewhere.test')
     await attendeeInput.press('Enter')
 
+    await expect(page.getByLabel('stranger@elsewhere.test: Unknown at this time')).toHaveText(
+      'Unknown'
+    )
     const remove = page.getByRole('button', { name: /remove.*stranger@elsewhere.test/i })
     await remove.click()
     await expect(remove).toHaveCount(0)
-    await expect(page.locator('[data-component="attendee-availability"]')).toHaveCount(0)
+    await expect(
+      page.locator('[data-component="attendee-availability"][data-availability="unknown"]')
+    ).toHaveCount(48)
     await expect(page.locator('[data-component="attendee-conflicts"]')).toHaveCount(0)
   })
 })
