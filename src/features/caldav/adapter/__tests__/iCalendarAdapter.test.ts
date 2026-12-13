@@ -23,6 +23,18 @@ import { ensureZoneRegisteredAsync } from '@/lib/timezoneRegistry'
 
 describe('iCalendarAdapter', () => {
   describe('eventToICAL', () => {
+    it.each(['UTC', 'GMT', 'Z'])('writes %s as UTC instants without a VTIMEZONE', (timezone) => {
+      const ics = eventToICAL({
+        id: 'utc', title: 'UTC event', calendarId: 'work', timezone, isAllDay: false,
+        start: '2026-12-11T08:00:00', end: '2026-12-11T10:00:00+01:00',
+        excludedDates: ['2026-12-18T08:00:00'],
+      })
+      expect(ics).toContain('DTSTART:20261211T080000Z')
+      expect(ics).toContain('DTEND:20261211T090000Z')
+      expect(ics).toContain('EXDATE:20261218T080000Z')
+      expect(ics).not.toMatch(/;TZID=|BEGIN:VTIMEZONE/i)
+    })
+
     it('converts basic event to iCal format', () => {
       const event: CalendarEvent = {
         id: 'test-id-123',

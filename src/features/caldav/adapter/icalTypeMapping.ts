@@ -545,6 +545,11 @@ function parseICalDateTime(value: string): { date: string; isAllDay: boolean } {
 }
 
 function createIcalDateTime(isoString: string, tzid?: string): ICAL.Time {
+  // RFC 5545: UTC date-times use Z, never a TZID/VTIMEZONE component.
+  if (tzid && normalizeTzid(tzid) === 'UTC') {
+    const instant = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(isoString) ? isoString : `${isoString}Z`
+    return ICAL.Time.fromJSDate(new Date(instant), true)
+  }
   // R2.2 — When a TZID is provided, construct from the wall-clock ISO
   // string with the named zone. ical.js v2.2.1's `fromDateTimeString`
   // requires a Property (not a string) to read TZID from, so we use
@@ -1100,7 +1105,7 @@ export function calendarEventToIcalComponent(
       if (!prop) continue
       // Clearing when the event has no zone matters in patch mode: a stale TZID
       // left on a now-floating value would relabel the wall clock.
-      if (event.timezone) prop.setParameter('tzid', event.timezone)
+      if (event.timezone && normalizeTzid(event.timezone) !== 'UTC') prop.setParameter('tzid', event.timezone)
       else prop.removeParameter('tzid')
     }
   }
@@ -1281,8 +1286,10 @@ function writeDateProp(
     return
   }
   comp.updatePropertyWithValue(name, createIcalDateTime(iso, tzid))
-  if (tzid) {
+  if (tzid && normalizeTzid(tzid) !== 'UTC') {
     comp.getFirstProperty(name)?.setParameter('tzid', tzid)
+  } else {
+    comp.getFirstProperty(name)?.removeParameter('tzid')
   }
 }
 
@@ -1340,7 +1347,7 @@ function writeExdates(comp: ICAL.Component, event: CalendarEvent): void {
       // R2.3 — EXDATE must use the same TZID form as DTSTART or the exception
       // will not match an occurrence.
       const exProp = comp.addPropertyWithValue('exdate', createIcalDateTime(exDate, event.timezone))
-      exProp.setParameter('tzid', event.timezone)
+      if (normalizeTzid(event.timezone) !== 'UTC') exProp.setParameter('tzid', event.timezone)
     } else {
       comp.addPropertyWithValue('exdate', createIcalDateTime(exDate))
     }
