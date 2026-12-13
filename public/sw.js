@@ -4,6 +4,11 @@ const BUILD_ASSETS = []
 const scope = new URL(self.registration.scope)
 const cachePrefix = `calino:${scope.pathname}:`
 const CACHE_NAME = `${cachePrefix}${BUILD_ID}`
+// Module requests can carry Origin while install-time cache.add() does not.
+// Ignore Vary only for exact public, build-listed asset URLs in this scope.
+const immutableUrls = new Set(
+  BUILD_ASSETS.filter((path) => path.startsWith('assets/')).map((path) => new URL(path, scope).href)
+)
 const STATIC_ASSETS = [
   'manifest.json',
   'apple-touch-icon.png',
@@ -96,7 +101,7 @@ self.addEventListener('fetch', (event) => {
   // Cache-first for everything else (hashed JS/CSS assets, icons, etc.)
   // New builds produce new URLs so cache-first is always fresh.
   event.respondWith(
-    caches.match(request, { cacheName: CACHE_NAME }).then((cachedResponse) => {
+    caches.match(request, { cacheName: CACHE_NAME, ignoreVary: immutableUrls.has(request.url) }).then((cachedResponse) => {
       if (cachedResponse) {
         return cachedResponse
       }
