@@ -77,7 +77,16 @@ test('searches related items without rendering every candidate in the event form
   await toggle.click()
   await toggle.scrollIntoViewIfNeeded()
   await expect(dialog.getByRole('button', { name: 'Review design 1', exact: true })).toHaveCount(0)
-  await dialog.getByRole('button', { name: /link task or event/i }).click()
+  const link = dialog.getByRole('button', { name: /link task or event/i })
+  const attach = dialog.getByText('Attach files', { exact: true })
+  function textTop(node: HTMLElement | SVGElement) {
+    const range = document.createRange()
+    range.selectNodeContents(node)
+    return range.getBoundingClientRect().top
+  }
+  const [linkTop, attachTop] = await Promise.all([link.evaluate(textTop), attach.evaluate(textTop)])
+  expect(Math.abs(linkTop - attachTop)).toBeLessThanOrEqual(1)
+  await link.click()
   await dialog.getByRole('searchbox').fill('Design 25')
   await dialog.getByRole('button', { name: 'Link Review design 25', exact: true }).click()
   await expect(dialog.getByRole('button', { name: 'Unlink Review design 25' })).toBeVisible()
@@ -87,7 +96,7 @@ test('searches related items without rendering every candidate in the event form
   await page.keyboard.press('ArrowDown')
   await page.keyboard.press('Enter')
   await expect(travel).toContainText('5 min')
-  await expect(dialog.getByText('Attach files', { exact: true })).toBeVisible()
+  await expect(attach).toBeVisible()
 })
 
 test('keeps the event controls compact with 46 guests in dark mode', async ({ page }) => {

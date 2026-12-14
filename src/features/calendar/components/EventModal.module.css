@@ -309,6 +309,10 @@
   gap: 6px;
 }
 
+.attachmentFieldCompact:has(.attachmentListCompact) {
+  flex-basis: 100%;
+}
+
 .attachmentListCompact {
   display: flex;
   flex-direction: column;
