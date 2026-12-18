@@ -14,6 +14,8 @@ export interface CalDAVAccount {
   provisionedServerUrl?: string
   createdAt: string
   lastSyncAt: string | null
+  /** Last complete calendar refresh, excluding individual writes and partial syncs. */
+  lastSuccessfulSyncAt?: string
   /**
    * The user's own calendar user address (RFC 6638 §2.4.1), without the
    * `mailto:` scheme. `null` once the server answered without a `mailto:`

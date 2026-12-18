@@ -5,7 +5,10 @@ import { isHomeToday, useHomeTimezone } from '@/lib/homeTimezone'
 import { AnimatePresence, motion } from 'framer-motion'
 import { useNavigate } from 'react-router'
 import { useTranslation } from 'react-i18next'
-import { formatDisplayDate, formatMonthYear } from '@/lib/datetime'
+import { getAllAccounts } from '@/features/caldav/sync/accountStorage'
+import { useOnlineStatus } from '@/hooks/useOnlineStatus'
+import { showToast } from '@/lib/toast'
+import { formatDateLong, formatDisplayDate, formatMonthYear } from '@/lib/datetime'
 import { yearComesFirst, dayRangeEndPattern } from '@/lib/datePatterns'
 import { useCalendarStore } from '@/store/calendarStore'
 import { useSettingsStore } from '@/store/settingsStore'
@@ -46,6 +49,38 @@ export function CalendarHeader({
   const setCurrentView = useCalendarStore((state) => state.setCurrentView)
   const firstDayOfWeek = useSettingsStore((state) => state.firstDayOfWeek)
   const defaultView = useSettingsStore((state) => state.defaultView)
+  const isOnline = useOnlineStatus()
+  const [fromCache, setFromCache] = useState(() =>
+    document.documentElement.hasAttribute('data-calino-cached')
+  )
+  useEffect(() => {
+    if (!fromCache) return
+    const onReconnect = (): void => {
+      document.documentElement.removeAttribute('data-calino-cached')
+      setFromCache(false)
+    }
+    window.addEventListener('online', onReconnect)
+    return () => window.removeEventListener('online', onReconnect)
+  }, [fromCache])
+  const offlineLabel = fromCache
+    ? t('views.header.cached')
+    : !isOnline
+      ? t('views.header.offline')
+      : null
+  const showSyncTime = (): void => {
+    const latest = getAllAccounts()
+      .map((account) => account.lastSuccessfulSyncAt)
+      .filter((time): time is string => !!time && Number.isFinite(Date.parse(time)))
+      .sort()
+      .at(-1)
+    const detail = latest
+      ? t('views.header.lastSync', {
+          status: offlineLabel,
+          time: formatDateLong(latest, useSettingsStore.getState().timeFormat),
+        })
+      : t('views.header.noSync', { status: offlineLabel })
+    showToast(detail, { id: 'offline-status' })
+  }
   const weekWindowStart = useWeekWindowStart()
   const journalEnabled = useSettingsStore((state) => state.journalEnabled)
   const contactsEnabled = useSettingsStore((state) => state.contactsEnabled)
@@ -280,6 +315,7 @@ export function CalendarHeader({
     currentDate,
     sidebarWidth,
     sidebarCollapsed,
+    offlineLabel,
   ])
 
   const [showQuickSettings, setShowQuickSettings] = useState(false)
@@ -674,6 +710,29 @@ export function CalendarHeader({
 
       {/* Right cluster */}
       <div className={styles.rightCluster}>
+        {offlineLabel && (
+          <button
+            type="button"
+            className={`${styles.iconButton} ${styles.offlineButton}`}
+            aria-label={offlineLabel}
+            title={offlineLabel}
+            onClick={showSyncTime}
+          >
+            <svg
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.7"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M3 3l18 18M6.2 6.2A7 7 0 0 0 9 19h10M10 5a7 7 0 0 1 7 5h.5a4.5 4.5 0 0 1 3.5 7.3" />
+            </svg>
+          </button>
+        )}
         {/* Go to today - only shown when not already on today, so the title's
             own jump-to-today click gets a discoverable, visible counterpart */}
         <AnimatePresence initial={false}>

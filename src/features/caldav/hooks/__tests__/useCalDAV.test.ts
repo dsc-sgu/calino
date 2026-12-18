@@ -2291,7 +2291,7 @@ describe('useCalDAV', () => {
         await result.current.syncAll()
       })
 
-      expect(mockAccountStorage.updateAccountLastSync).toHaveBeenCalled()
+      expect(mockAccountStorage.updateAccountLastSync).toHaveBeenCalledWith('acc-1', true)
     })
   })
 
@@ -3761,6 +3761,7 @@ describe('useCalDAV', () => {
         )
       })
 
+      expect(mockAccountStorage.updateAccountLastSync).toHaveBeenCalledWith('acc-1', false)
       // Calendar B's events still landed despite A failing.
       expect(useCalendarStore.getState().events.find((e) => e.id === 'evt-b')).toBeDefined()
     })

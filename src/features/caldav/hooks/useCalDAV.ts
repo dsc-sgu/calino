@@ -1364,7 +1364,11 @@ export function useCalDAVInstance(): UseCalDAVReturn {
           }
         }
 
-        storage.updateAccountLastSync(newAccount.id)
+        storage.updateAccountLastSync(
+          newAccount.id,
+          calendarsWithParseFailures.size === 0 &&
+            !fetchedPerCalendar.some((c) => c.hadComponentFailures)
+        )
         processPendingChanges()
 
         // Check for broken events after addAccount and notify
@@ -1509,6 +1513,7 @@ export function useCalDAVInstance(): UseCalDAVReturn {
         }
         const accountCalendars = storage.getCalendarsByAccountId(accountId)
         let calendarsToSync = accountCalendars
+        let complete = true
 
         // Change cursors as the server reports them *right now*, keyed by
         // local calendar id. Deliberately not written to storage here: a token
@@ -1645,6 +1650,7 @@ export function useCalDAVInstance(): UseCalDAVReturn {
           calendarsToSync = discoveredCalendars
           setCalendars(storage.getAllCalendars())
         } catch (error) {
+          complete = false
           console.warn('[CalDAV] Could not refresh calendar collections:', error)
         }
 
@@ -1977,6 +1983,7 @@ export function useCalDAVInstance(): UseCalDAVReturn {
             if (!hadParseFailures && !hadComponentFailures) {
               commitCursors(cal.id, nextToken, fresh.ctag)
             } else {
+              complete = false
               // The cursors stay where they are: advancing them would retire
               // the server's only mention of a resource we could not read. A
               // body that failed to parse, or a component REPORT that threw,
@@ -2022,7 +2029,7 @@ export function useCalDAVInstance(): UseCalDAVReturn {
           }
         }
 
-        storage.updateAccountLastSync(accountId)
+        storage.updateAccountLastSync(accountId, complete && syncErrors.length === 0)
 
         // Check for broken events after sync and notify
         const brokenEventsAfterSync = useCalendarStore.getState().brokenEvents

@@ -59,7 +59,8 @@ self.addEventListener('activate', (event) => {
           .filter(
             (name) =>
               (name.startsWith(cachePrefix) && name !== CACHE_NAME) ||
-              (scope.pathname === '/' && /^calino-v\d+$/.test(name))
+              // Before scoped caches, root installs used a version or an 8-digit build hash.
+              (scope.pathname === '/' && /^calino-(?:v\d+|[a-f0-9]{8})$/.test(name))
           )
           .map((name) => caches.delete(name))
       )
@@ -93,7 +94,19 @@ self.addEventListener('fetch', (event) => {
         // An installed app starts at the address it was installed from, which
         // may carry a query the cache has never seen; the page reads the query
         // itself, so the cached root serves it.
-        .catch(async () => (await caches.match(request)) || (await caches.match(scope.href)))
+        .catch(async () => {
+          // The shell must reference the same build as the cached JS and CSS.
+          const cache = await caches.open(CACHE_NAME)
+          const shell = (await cache.match(request)) || (await cache.match(scope.href))
+          if (!shell) throw new Error('No cached Calino shell')
+          // A failed navigation can still have navigator.onLine === true.
+          // Mark only this response, never the copy shared by other tabs.
+          const html = await shell.text()
+          const headers = new Headers(shell.headers)
+          headers.delete('Content-Encoding')
+          headers.delete('Content-Length')
+          return new Response(html.replace('<html ', '<html data-calino-cached '), { headers })
+        })
     )
     return
   }

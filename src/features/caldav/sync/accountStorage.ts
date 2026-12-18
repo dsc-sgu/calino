@@ -85,8 +85,9 @@ export function deleteAccount(id: string): void {
   localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(filtered))
 }
 
-export function updateAccountLastSync(id: string): void {
-  updateAccount(id, { lastSyncAt: new Date().toISOString() })
+export function updateAccountLastSync(id: string, complete = false): void {
+  const now = new Date().toISOString()
+  updateAccount(id, { lastSyncAt: now, ...(complete && { lastSuccessfulSyncAt: now }) })
 }
 
 const CALENDARS_KEY = 'calino_caldav_calendars'
