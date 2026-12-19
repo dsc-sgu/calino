@@ -21,9 +21,13 @@ function otherDate(): string {
   return tomorrow.slice(0, 7) === localDate().slice(0, 7) ? tomorrow : localDate(-1)
 }
 
-async function seedAgendaItems(page: Page, today = localDate()): Promise<void> {
+async function seedAgendaItems(
+  page: Page,
+  today = localDate(),
+  taskTitle = 'Agenda task'
+): Promise<void> {
   await page.addInitScript(
-    ({ calendarKey, today }: { calendarKey: string; today: string }) => {
+    ({ calendarKey, today, taskTitle }) => {
       try {
         if (sessionStorage.getItem('__calino_test_agenda_items')) return
         sessionStorage.setItem('__calino_test_agenda_items', '1')
@@ -94,7 +98,7 @@ async function seedAgendaItems(page: Page, today = localDate()): Promise<void> {
             },
             {
               id: 'agenda-task',
-              title: 'Agenda task',
+              title: taskTitle,
               type: 'task',
               start: `${today}T00:00:00`,
               end: `${today}T00:00:00`,
@@ -136,7 +140,7 @@ async function seedAgendaItems(page: Page, today = localDate()): Promise<void> {
         /* noop */
       }
     },
-    { calendarKey: 'calino-storage', today }
+    { calendarKey: 'calino-storage', today, taskTitle }
   )
 }
 
@@ -470,6 +474,21 @@ test('agenda colours a task row by its category like an event row', async ({ pag
     .first()
   await expect(eventBar).toHaveCSS('background-color', 'rgb(59, 130, 246)')
   await expect(taskBar).toHaveCSS('background-color', 'rgb(59, 130, 246)')
+})
+
+test('mobile agenda keeps the checkbox visible beside a long task title', async ({ page }) => {
+  await page.setViewportSize({ width: 393, height: 852 })
+  await clearState(page)
+  const title = 'Prepare the monthly planning presentation for the entire design team'
+  await seedAgendaItems(page, localDate(), title)
+  await page.goto('/agenda')
+
+  const task = page.locator('[data-component="agenda-task"]').filter({ hasText: title })
+  await task.scrollIntoViewIfNeeded()
+  const checkbox = task.getByRole('checkbox')
+  await expect(checkbox).toBeInViewport({ ratio: 1 })
+  await checkbox.click()
+  await expect(checkbox).toBeChecked()
 })
 
 test('agenda uses a compact Tasks-style completion checkbox', async ({ page }) => {
