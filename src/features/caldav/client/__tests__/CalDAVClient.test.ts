@@ -1356,8 +1356,8 @@ END:VCALENDAR`,
 
       // Required Calino settings fields
       expect(iCalString).toMatch(/DTSTAMP:\d{8}T\d{6}Z\r\n/)
-      expect(iCalString).toContain('DTSTART:19700101T000000Z')
-      expect(iCalString).toContain('DTEND:19700101T000001Z')
+      expect(iCalString).toContain('DTSTART:19700101T000001Z')
+      expect(iCalString).toContain('DTEND:19700101T000002Z')
       expect(iCalString).toContain('SUMMARY:Calino Settings')
       expect(iCalString).toContain('TRANSP:TRANSPARENT')
       expect(iCalString).toContain('CLASS:PRIVATE')
@@ -2021,6 +2021,37 @@ END:VCALENDAR`,
       )
 
       fetchSpy.mockRestore()
+    })
+  })
+
+  describe('updateCalendar PROPPATCH result', () => {
+    const multistatus = (status: string) => `<?xml version="1.0" encoding="UTF-8"?>
+<d:multistatus xmlns:d="DAV:" xmlns:ical="http://apple.com/ns/ical/">
+  <d:response>
+    <d:href>/calendars/test/default/</d:href>
+    <d:propstat>
+      <d:prop><d:displayname/><ical:calendar-color/></d:prop>
+      <d:status>HTTP/1.1 ${status}</d:status>
+    </d:propstat>
+  </d:response>
+</d:multistatus>`
+
+    it('rejects when a property inside a 207 is refused', async () => {
+      fetchSpy.mockResolvedValueOnce(
+        new Response(multistatus('403 Forbidden'), { status: 207 })
+      )
+
+      await expect(
+        client.updateCalendar(mockCalendar.url, { color: '#EA4335' })
+      ).rejects.toThrow(/calendar-color/)
+    })
+
+    it('accepts a 207 whose properties all succeeded', async () => {
+      fetchSpy.mockResolvedValueOnce(new Response(multistatus('200 OK'), { status: 207 }))
+
+      await expect(
+        client.updateCalendar(mockCalendar.url, { color: '#EA4335' })
+      ).resolves.toBeUndefined()
     })
   })
 

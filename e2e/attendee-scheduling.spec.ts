@@ -117,6 +117,44 @@ test.describe('attendees and scheduling', () => {
     )
   })
 
+  test('keeps the add field above a scrollable long guest list', async ({ page }) => {
+    const day = todayLocal()
+    await seedEvents(page, [
+      {
+        id: 'many-guests',
+        title: 'Team meeting',
+        start: `${day}T14:00:00`,
+        end: `${day}T15:00:00`,
+        attendees: Array.from({ length: 48 }, (_, i) => ({ email: `guest${i}@example.org` })),
+      },
+    ])
+    await page.goto('/week')
+    await page.locator('[data-component="event-card"]', { hasText: 'Team meeting' }).first().click()
+    await page
+      .locator('[data-component="event-preview"]')
+      .getByRole('button', { name: /open event/i })
+      .click()
+    await page.locator('[data-component="event-advanced-toggle"]').click()
+    const input = page.getByRole('combobox', { name: 'Add attendee email' })
+    const first = page.getByText('guest0@example.org', { exact: true }).last()
+    // Bounding boxes reveal the layout even when Playwright could scroll to the field for us.
+    // Polled: the panel is still opening, so two separate reads can straddle a frame.
+    await expect
+      .poll(async () => {
+        const field = (await input.boundingBox())!
+        return field.y + field.height - (await first.boundingBox())!.y
+      })
+      .toBeLessThanOrEqual(0)
+    const list = page.locator('[data-component="attendee-list"]')
+    expect(await list.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true)
+    await input.fill('new@example.org')
+    await input.press('Enter')
+    const remove = page.getByRole('button', { name: 'Remove new@example.org' })
+    await expect(remove).toBeInViewport()
+    await remove.click()
+    await expect(remove).toHaveCount(0)
+  })
+
   test('lets you add and remove guests on a long list without implying availability', async ({
     page,
   }) => {
@@ -142,8 +180,12 @@ test.describe('attendees and scheduling', () => {
 
     const attendeeInput = page.getByLabel('Add attendee email')
     const first = page.getByText('guest0@example.org', { exact: true }).last()
-    const field = (await attendeeInput.boundingBox())!
-    expect(field.y + field.height).toBeLessThanOrEqual((await first.boundingBox())!.y)
+    await expect
+      .poll(async () => {
+        const field = (await attendeeInput.boundingBox())!
+        return field.y + field.height - (await first.boundingBox())!.y
+      })
+      .toBeLessThanOrEqual(0)
     const list = page.locator('[data-component="attendee-list"]')
     expect(await list.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true)
     await attendeeInput.fill('stranger@elsewhere.test')

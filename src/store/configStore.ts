@@ -21,6 +21,7 @@ interface DecryptedCredential {
   username: string
   password: string
   customHeaders?: Record<string, string>
+  proxyUrl?: string
 }
 
 interface DecryptedWebcalSubscription {
@@ -38,6 +39,7 @@ interface ConfigState {
   perUser: boolean
   quickStart: boolean
   runtimeSignIn: 'required' | 'dismissed' | null
+  attendeeSuggestions?: LoadedConfig['attendeeSuggestions']
   linkSchemes: Record<string, string> | null
 
   // Master password
@@ -184,6 +186,7 @@ export const useConfigStore = create<ConfigState>((set, get) => ({
           username,
           password,
           customHeaders: validateCustomHeaders(customHeaders),
+          proxyUrl: account.proxyUrl,
         })
       }
 
@@ -246,12 +249,13 @@ export const useConfigStore = create<ConfigState>((set, get) => ({
 }))
 
 async function installConfig(
-  { config, linkSchemes, requiresSignIn, perUser, quickStart }: LoadedConfig,
+  { config, linkSchemes, attendeeSuggestions, requiresSignIn, perUser, quickStart }: LoadedConfig,
   signInPassword?: string
 ): Promise<void> {
   useConfigStore.setState({
     config,
     linkSchemes,
+    attendeeSuggestions,
     configLoaded: true,
     perUser: Boolean(perUser),
     quickStart: Boolean(quickStart),

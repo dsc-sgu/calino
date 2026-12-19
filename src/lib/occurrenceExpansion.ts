@@ -713,16 +713,35 @@ export function materializeOccurrence(event: CalendarEvent, shape: OccurrenceSha
   const occurrence: CalendarEvent = {
     ...event,
     id: `${event.id}-${shape.occKey}`,
+    occurrenceMasterId: event.id,
     start: shape.occStartStr,
     end: shape.occEndStr,
   }
   if (event.type === 'task') {
     occurrence.dueDate = occurrenceDueDate(event, shape)
-    // Lets an interactive card complete THIS occurrence without reverse
-    // engineering the master's id out of the synthetic occurrence id.
-    occurrence.occurrenceMasterId = event.id
   }
   return occurrence
+}
+
+/**
+ * The interval between a timed task's DTSTART and DUE, in milliseconds — the
+ * offset every one of its occurrences inherits (RFC 5545 §3.6.2: DUE is a
+ * duration offset from DTSTART that applies identically to each occurrence).
+ *
+ * Zero for an all-day task (its due is the floating date itself, not an
+ * instant) and for a task whose DUE is not a timestamp.
+ *
+ * Consumers that bucket occurrences by DUE day need this to know how far
+ * *before* the due day the occurrence starts: a task due at 09:00 that starts
+ * two days earlier has no start anywhere near its due date.
+ */
+export function occurrenceDueOffsetMs(master: CalendarEvent): number {
+  if (master.isAllDay || !master.dueDate || !master.dueDate.includes('T')) return 0
+  const startInstant = parseOccurrenceInstant(master.start, master.timezone)
+  const dueInstant = parseOccurrenceInstant(master.dueDate, master.timezone)
+  const offset = dueInstant.getTime() - startInstant.getTime()
+  // Malformed dates yield NaN; a DUE before DTSTART is not a duration either.
+  return offset > 0 ? offset : 0
 }
 
 /**
@@ -746,8 +765,7 @@ function occurrenceDueDate(master: CalendarEvent, shape: OccurrenceShape): strin
   // wall clocks in its zone, so parsing them device-locally gives a wrong
   // offset for a late-evening task (23:00 NY vs 03:30Z the next day), which
   // would push every occurrence's due date onto the wrong calendar day.
-  const startInstant = parseOccurrenceInstant(master.start, master.timezone)
-  const dueInstant = parseOccurrenceInstant(master.dueDate, master.timezone)
-  const offsetMs = dueInstant.getTime() - startInstant.getTime()
-  return new Date(parseISO(shape.occStartStr).getTime() + offsetMs).toISOString()
+  return new Date(
+    parseISO(shape.occStartStr).getTime() + occurrenceDueOffsetMs(master)
+  ).toISOString()
 }

@@ -1,4 +1,4 @@
-import type { Plugin } from 'vite'
+import type { Plugin, ViteDevServer } from 'vite'
 import { registerJmapMock } from './vite-jmap-mock'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -212,6 +212,13 @@ const ACCOUNTS: MockAccount[] = [
         components: ['VEVENT', 'VTODO', 'VJOURNAL'],
       },
       {
+        // Owned by journal-draft-sync.spec.ts.
+        path: '/dav/calendars/user/j-draft/',
+        displayName: 'Journal Draft',
+        color: '#34A853',
+        components: ['VEVENT', 'VTODO', 'VJOURNAL'],
+      },
+      {
         // Owned by `recurrence-until-timezone.spec.ts`, which asserts the exact
         // RRULE of the single series it creates — same reason as `j-tz/`.
         path: '/dav/calendars/user/r-until/',
@@ -286,6 +293,14 @@ const ACCOUNTS: MockAccount[] = [
         rejectMixedUids: true,
       },
       {
+        // Owned by `task-time-frames.spec.ts`, which resets it before each test
+        // and reads back the exact DUE it wrote.
+        path: '/dav/calendars/user/task-frames/',
+        displayName: 'Task Frames',
+        color: '#8B5CF6',
+        components: ['VEVENT', 'VTODO'],
+      },
+      {
         // Owned by `rolling-task-completion.spec.ts` (issue #244), which asserts
         // the exact resource count and bytes after a rolling completion — a
         // parallel spec writing here would change the dump it reads back.
@@ -348,6 +363,13 @@ const ACCOUNTS: MockAccount[] = [
         path: '/dav/calendars/user/write-handshake/',
         displayName: 'Write Handshake',
         color: '#7C3AED',
+        components: ['VEVENT', 'VTODO', 'VJOURNAL'],
+      },
+      {
+        // Owned by `utc-timezone.spec.ts`, which asserts on every resource in it.
+        path: '/dav/calendars/user/utc-zone/',
+        displayName: 'UTC Zone',
+        color: '#0EA5E9',
         components: ['VEVENT', 'VTODO', 'VJOURNAL'],
       },
       {
@@ -1078,19 +1100,20 @@ export function caldavMockPlugin(): Plugin {
       next()
     }
 
+  function mount(server: Pick<ViteDevServer, 'middlewares'>): void {
+    registerJmapMock(server)
+    for (const account of ACCOUNTS) {
+      server.middlewares.use(account.mount, makeHandler(account))
+    }
+
+    console.log(`[calino-caldav-mock] mounted at ${ACCOUNTS.map((a) => `${a.mount}/*`).join(', ')}`)
+  }
+
   return {
     name: 'calino-caldav-mock',
 
-    configureServer(server) {
-      registerJmapMock(server)
-      for (const account of ACCOUNTS) {
-        server.middlewares.use(account.mount, makeHandler(account))
-      }
-
-      console.log(
-        `[calino-caldav-mock] mounted at ${ACCOUNTS.map((a) => `${a.mount}/*`).join(', ')} (dev only)`
-      )
-    },
+    configureServer: mount,
+    configurePreviewServer: mount,
   }
 }
 

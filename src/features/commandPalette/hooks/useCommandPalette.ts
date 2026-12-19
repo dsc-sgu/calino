@@ -1,6 +1,7 @@
 import { useMemo, useCallback, useState, useEffect } from 'react'
 import { format } from 'date-fns'
 import { useNavigate } from 'react-router'
+import { visibleTaskRecords } from '@/lib/taskStatus'
 import i18n from '@/lib/i18n'
 import { formatDisplayDate } from '@/lib/datetime'
 import {
@@ -27,6 +28,7 @@ import {
 import { indexTaskOverrides, taskOverridesFor } from '@/lib/openTasks'
 import { describeRecurrence } from '@/lib/recurrence'
 import { createUuid } from '@/lib/uuid'
+import { showToast } from '@/lib/toast'
 import {
   EMPTY_COMMAND_PALETTE_FILTER,
   getFilteredEvents,
@@ -41,7 +43,7 @@ import type {
   QuickAddResult,
   ExecuteResult,
 } from '../types'
-import type { CalendarEvent } from '@/types'
+import type { Calendar, CalendarEvent } from '@/types'
 
 // Static lookup data — moved outside component to avoid re-creation on every render
 const PURE_DATE_KEYWORDS = [
@@ -354,7 +356,8 @@ export function useCommandPalette({ isOpen, toggleSidebar, sidebarOpen }: UseCom
     return null
   }, [query, parseInput])
 
-  const taskOverrides = useMemo(() => indexTaskOverrides(events), [events])
+  const searchableEvents = useMemo(() => visibleTaskRecords(events), [events])
+  const taskOverrides = useMemo(() => indexTaskOverrides(searchableEvents), [searchableEvents])
   const searchEvents = useCallback(
     (searchQuery: string): EventResult[] => {
       if (!searchQuery.trim()) return []
@@ -369,7 +372,7 @@ export function useCommandPalette({ isOpen, toggleSidebar, sidebarOpen }: UseCom
       // survive series de-duplication below; overshooting a little is cheaper
       // than scanning the whole calendar.
       const matches: CalendarEvent[] = []
-      for (const event of events) {
+      for (const event of searchableEvents) {
         if (
           event.title.toLowerCase().includes(lowerQuery) ||
           event.location?.toLowerCase().includes(lowerQuery)
@@ -389,11 +392,11 @@ export function useCommandPalette({ isOpen, toggleSidebar, sidebarOpen }: UseCom
       const now = new Date()
       const results: EventResult[] = []
       for (const event of matches) {
-        if (event.recurrenceMasterId && matchedIds.has(event.recurrenceMasterId)) continue
+        if (event.taskStatus !== 'CANCELLED' && event.recurrenceMasterId && matchedIds.has(event.recurrenceMasterId)) continue
 
         // Use the same unfinished occurrence as Tasks, even when it is past due.
         let shape = null
-        if (!event.recurrenceId && resolveRRuleString(event)) {
+        if (event.taskStatus !== 'CANCELLED' && !event.recurrenceId && resolveRRuleString(event)) {
           if (event.type === 'task') {
             shape = nextOpenOccurrence(event, taskOverridesFor(event, taskOverrides))
           }
@@ -402,7 +405,7 @@ export function useCommandPalette({ isOpen, toggleSidebar, sidebarOpen }: UseCom
         const occurrence = shape ? materializeOccurrence(event, shape) : undefined
         results.push({
           id: occurrence?.id ?? event.id,
-          title: event.title,
+          title: event.taskStatus === 'CANCELLED' ? i18n.t('calendar:ui.task.cancelled') + ' · ' + event.title : event.title,
           start: occurrence?.dueDate ?? occurrence?.start ?? event.start,
           calendarId: event.calendarId,
           isAllDay: event.isAllDay,
@@ -413,7 +416,7 @@ export function useCommandPalette({ isOpen, toggleSidebar, sidebarOpen }: UseCom
       }
       return results
     },
-    [events, taskOverrides]
+    [searchableEvents, taskOverrides]
   )
 
   const searchCalendars = useCallback(
@@ -434,8 +437,8 @@ export function useCommandPalette({ isOpen, toggleSidebar, sidebarOpen }: UseCom
   )
 
   const filteredData = useMemo(
-    () => (isOpen ? getFilteredEvents(events, filter) : { matches: [], invalidDateRange: false }),
-    [events, filter, isOpen]
+    () => (isOpen ? getFilteredEvents(searchableEvents, filter) : { matches: [], invalidDateRange: false }),
+    [searchableEvents, filter, isOpen]
   )
 
   const filteredResults = useMemo(
@@ -458,7 +461,7 @@ export function useCommandPalette({ isOpen, toggleSidebar, sidebarOpen }: UseCom
             : occurrence
               ? `${event.id}-${occurrence.occKey}`
               : event.id,
-          title: event.title,
+          title: event.taskStatus === 'CANCELLED' ? i18n.t('calendar:ui.task.cancelled') + ' · ' + event.title : event.title,
           start: displayStart,
           calendarId: event.calendarId,
           isAllDay: event.isAllDay,
@@ -718,7 +721,7 @@ function calendarToItem(cal: CalendarResult, navigate: (path: string) => void): 
 function quickAddToItem(
   qa: QuickAddResult,
   rawInput: string,
-  calendars: { id: string; isDefault?: boolean }[],
+  calendars: Calendar[],
   addEvent: (event: CalendarEvent) => void,
   createCalDAVEvent: (calendarId: string, event: CalendarEvent) => Promise<unknown>,
   openModal: (date?: string, endDate?: string, eventId?: string) => void
@@ -729,10 +732,29 @@ function quickAddToItem(
     group: 'quick-add',
     keywords: [rawInput, qa.title, qa.location ?? ''].filter(Boolean),
     onSelect: async () => {
-      const defaultCalendar = calendars.find((c) => c.isDefault) || calendars[0]
-      const calendarId = defaultCalendar?.id || 'default'
+      const defaultCalendar = calendars.find((calendar) => calendar.isDefault) ?? calendars[0]
 
       if (qa.isTask) {
+        const writableTaskCalendars = calendars.filter(
+          (calendar) =>
+            !calendar.readOnly &&
+            (!calendar.supportedComponents || calendar.supportedComponents.includes('VTODO'))
+        )
+        const preferred = writableTaskCalendars.find(
+          (calendar) => calendar.id === defaultCalendar?.id
+        )
+        // The palette saves immediately, unlike the creation form. If the
+        // default cannot store tasks, do not silently write to another account.
+        const destination =
+          preferred ?? writableTaskCalendars.find((calendar) => calendar.id === 'default')
+        if (!destination) {
+          const message = writableTaskCalendars.length
+            ? t('palette.chooseTaskCalendar')
+            : i18n.t('calendar:views.week.noTaskCalendar')
+          showToast(message)
+          return { success: false, message }
+        }
+        const calendarId = destination.id
         const newEvent = {
           id: createUuid(),
           calendarId,
@@ -756,12 +778,15 @@ function quickAddToItem(
         }
         return {
           success: true,
-          message: t('palette.createdTask', { title: qa.title }),
+          message: preferred
+            ? t('palette.createdTask', { title: qa.title })
+            : t('palette.createdTaskInCalendar', { title: qa.title, calendar: destination.name }),
           linkText: t('palette.open'),
           onLinkClick: () => openModal(undefined, undefined, newEvent.id),
         }
       }
 
+      const calendarId = defaultCalendar?.id || 'default'
       const newEvent = {
         id: createUuid(),
         calendarId,

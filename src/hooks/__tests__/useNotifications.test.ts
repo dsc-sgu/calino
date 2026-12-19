@@ -1,9 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { renderHook, act } from '@testing-library/react'
 import { parseISO } from 'date-fns'
+import { SHOWN_REMINDERS_KEY } from '@/lib/shownReminders'
 import { useNotifications } from '../useNotifications'
 import { toEventInstant, formatTime } from '@/lib/datetime'
 import type { CalendarEvent } from '@/types'
+import { createLocalStorageMock } from '@/test/storageMock'
 
 // ── Mocks ──────────────────────────────────────────────────────────────────
 
@@ -19,7 +21,8 @@ vi.mock('@/lib/notifications', async (importOriginal) => {
   return {
     ...actual,
     showNotification: (...args: unknown[]) => mockShowNotification(...args),
-    createNotificationId: (eventId: string, reminderId: string) => `calino-${eventId}-${reminderId}`,
+    createNotificationId: (eventId: string, reminder: { minutesBefore: number; method: string }) =>
+      `calino-${eventId}-${reminder.minutesBefore}-${reminder.method}`,
     getDueSnoozedReminders: () => [],
     snoozeReminder: vi.fn(),
     getEffectiveReminders: (event: CalendarEvent) => event.reminders ?? [],
@@ -81,6 +84,10 @@ function makeEvent(id: string, start: Date, overrides: Partial<CalendarEvent> = 
 
 // ── Tests ──────────────────────────────────────────────────────────────────
 
+beforeEach(() => {
+  localStorage.removeItem(SHOWN_REMINDERS_KEY)
+})
+
 describe('useNotifications - Bug #81+90: shownReminders behavior', () => {
   beforeEach(() => {
     vi.useFakeTimers()
@@ -134,6 +141,82 @@ describe('useNotifications - Bug #81+90: shownReminders behavior', () => {
     })
 
     expect(mockShowNotification).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not re-fire when a CalDAV re-parse changes the reminder id', () => {
+    // CalDAV parsing assigns a fresh Reminder.id on every pass. The dedup key
+    // must therefore come from the reminder's offset + method, not its id, or
+    // every sync/reload re-announces the same alarm.
+    vi.setSystemTime(new Date('2026-07-07T12:00:00Z'))
+    const eventStart = new Date('2026-07-07T10:00:00Z')
+    currentEvents = [
+      makeEvent('evt1', eventStart, {
+        reminders: [{ id: 'server-a', minutesBefore: 15, method: 'popup' }],
+      }),
+    ]
+
+    const { rerender } = renderHook(() => useNotifications())
+    expect(mockShowNotification).toHaveBeenCalledTimes(1)
+
+    currentEvents = [
+      makeEvent('evt1', eventStart, {
+        reminders: [{ id: 'server-b', minutesBefore: 15, method: 'popup' }],
+      }),
+    ]
+    act(() => {
+      rerender()
+    })
+
+    expect(mockShowNotification).toHaveBeenCalledTimes(1)
+  })
+
+  describe('after the shown-reminder key change', () => {
+    // The global localStorage mock stores nothing; these tests need real round trips.
+    const storage = createLocalStorageMock()
+    beforeEach(() => storage.install())
+    afterEach(() => {
+      storage.reset()
+      for (const fn of [localStorage.getItem, localStorage.setItem, localStorage.removeItem]) {
+        vi.mocked(fn).mockReset()
+      }
+    })
+
+    it('does not re-announce, after the key change, what the old keys had already shown', () => {
+      // Records from before the key change end in a throwaway Reminder.id and can
+      // never match again. The first pass must record such catch-up alarms as shown
+      // without announcing them, and clear the dead records.
+      const now = new Date('2026-07-07T12:00:00Z')
+      vi.setSystemTime(now)
+      const eventStart = new Date(now.getTime() - 2 * 60 * 60_000) // trigger 2h15m ago
+      const trigger = eventStart.getTime() - 15 * 60_000
+      localStorage.setItem(
+        SHOWN_REMINDERS_KEY,
+        JSON.stringify([['calino-evt1-rem1', trigger]])
+      )
+      currentEvents = [makeEvent('evt1', eventStart)]
+
+      renderHook(() => useNotifications())
+
+      expect(mockShowNotification).not.toHaveBeenCalled()
+      expect(JSON.parse(localStorage.getItem(SHOWN_REMINDERS_KEY) ?? '[]')).toEqual([
+        ['calino-evt1-15-popup', trigger],
+      ])
+    })
+
+    it('still announces a live reminder on the first pass after the key change', () => {
+      const now = new Date('2026-07-07T12:00:00Z')
+      vi.setSystemTime(now)
+      localStorage.setItem(
+        SHOWN_REMINDERS_KEY,
+        JSON.stringify([['calino-old-rem1', now.getTime() - 3_600_000]])
+      )
+      // Starts in 15 minutes with a 15-minute reminder: due right now.
+      currentEvents = [makeEvent('evt1', new Date(now.getTime() + 15 * 60_000))]
+
+      renderHook(() => useNotifications())
+
+      expect(mockShowNotification).toHaveBeenCalledTimes(1)
+    })
   })
 
   it('re-fires reminder when event is edited (start time changes)', () => {
@@ -477,9 +560,7 @@ describe('useNotifications - TZID events resolve wall clocks through the event z
     // true instant.
     const body = mockShowNotification.mock.calls[0][1] as string
     expect(body).toContain(formatTime(instant, '24h'))
-    expect(body).toContain(
-      new Intl.DateTimeFormat('en', { dateStyle: 'medium' }).format(instant)
-    )
+    expect(body).toContain(new Intl.DateTimeFormat('en', { dateStyle: 'medium' }).format(instant))
   })
 
   it('keeps calendar-date behavior for all-day events (no conversion)', () => {

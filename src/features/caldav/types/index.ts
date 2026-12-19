@@ -43,11 +43,15 @@ export interface CalendarOwner {
 }
 
 export interface CalDAVCalendar {
+  taskStatusVersion?: number
   id: string
   accountId?: string // Set by caller, not by CalDAV client
   url: string
   name: string
   color: string
+  /** The server's color as last seen. Sync takes the server color only when it
+   *  differs from this, so a local choice the server never stored survives. */
+  serverColor?: string
   ctag: string | null
   syncToken: string | null
   isVisible: boolean
@@ -107,6 +111,10 @@ export interface PendingChange {
   data?: string
   timestamp: string
   retryCount: number
+  /** Keep guarding the local edit but pause automatic retries until re-edited or retried. */
+  conflict?: boolean
+  /** Explicit approval applies only to the exact version reviewed. */
+  reviewed?: boolean
 }
 
 /** Payload of a `move` pending change (JSON-encoded in `PendingChange.data`). */

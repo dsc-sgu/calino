@@ -33,7 +33,9 @@ import { safeCalDAVUpdate } from '@/lib/caldavHelpers'
 import { EventCard } from './EventCard'
 import { ContextMenu } from '@/components/common/ContextMenu'
 import { useGestures } from '@/hooks/useGestures'
+import { useIsMobile } from '@/hooks/useIsMobile'
 import { useRovingGrid } from '@/hooks/useRovingGrid'
+import { useViewZoom } from '@/hooks/useViewZoom'
 import { useContextMenuStore } from '@/store/contextMenuStore'
 import { useWindowHeight } from '@/hooks/useWindowHeight'
 import { useDragDuplicateModifier } from '@/hooks/useDragDuplicateModifier'
@@ -71,6 +73,7 @@ import {
   MINUTE_SNAP_INTERVAL,
   snapMinuteOfDay,
   computeDropPreview,
+  halfHourOffset,
   isSameDropPreview,
   type DropPreview,
 } from '../lib/dragSnap'
@@ -133,6 +136,11 @@ function HourCell({
     )
   }
 
+  const slotTimeForPointer = (e: React.MouseEvent<HTMLDivElement>): Date => {
+    const rect = e.currentTarget.getBoundingClientRect()
+    return addMinutes(hour, halfHourOffset(e.clientY, rect.top, rect.height))
+  }
+
   return (
     <div className={styles.hourRow}>
       <div className={styles.timeLabel}>{timeContent}</div>
@@ -147,8 +155,8 @@ function HourCell({
         // today, so its calendar date goes stale as soon as the user navigates.
         aria-label={`${formatDisplayDate(parseISO(dateStr), 'EEEE, MMMM d, yyyy')} ${formatTime(hour, timeFormat, 'hour')}`}
         tabIndex={isFocusAnchor ? 0 : -1}
-        onClick={() => onCellClick(hour)}
-        onMouseDown={(e) => onDragStart(hour, e)}
+        onClick={(e) => onCellClick(slotTimeForPointer(e))}
+        onMouseDown={(e) => onDragStart(slotTimeForPointer(e), e)}
         onKeyDown={(e) => {
           // Enter/Space on a focused hour slot starts the same quick-create as
           // a click. (A focused event card handles its own Enter via EventCard.)
@@ -158,7 +166,10 @@ function HourCell({
             onCellClick(hour)
           }
         }}
-      />
+      >
+        <span className={styles.halfSlot} aria-hidden="true" />
+        <span className={styles.halfSlot} aria-hidden="true" />
+      </div>
     </div>
   )
 }
@@ -212,7 +223,8 @@ export function DayView({
   const bodyRef = useRef<HTMLDivElement>(null)
   const containerRef = useRef<HTMLDivElement>(null)
   const eventsOverlayRef = useRef<HTMLDivElement>(null)
-  const [scale, setScale] = useState(1)
+  const isMobile = useIsMobile()
+  const scale = useViewZoom(containerRef, { touch: isMobile })
   const windowHeight = useWindowHeight()
   const stretchFactor = windowHeight > 1570 ? windowHeight / 1570 : 1
   const effectiveScale = scale * stretchFactor
@@ -275,15 +287,9 @@ export function DayView({
     [currentDate, setCurrentDate]
   )
 
-  const handlePinch = useCallback((scaleValue: number) => {
-    setScale(scaleValue)
-  }, [])
-
   const { bind } = useGestures({
     onSwipe: handleSwipe,
-    onPinch: handlePinch,
     swipeThreshold: 50,
-    pinchScaleRange: { min: 1, max: 1.5 },
   })
 
   const sensors = useSensors(
@@ -325,27 +331,6 @@ export function DayView({
     )
     setDropPreview((prev) => (isSameDropPreview(prev, next) ? prev : next))
   }
-
-  useEffect(() => {
-    const handleWheelZoom = (e: WheelEvent): void => {
-      if (e.ctrlKey) {
-        e.preventDefault()
-        const delta = e.deltaY > 0 ? -0.1 : 0.1
-        setScale((s) => Math.min(Math.max(s + delta, 1), 1.5))
-      }
-    }
-
-    const container = containerRef.current
-    if (container) {
-      container.addEventListener('wheel', handleWheelZoom, { passive: false })
-    }
-
-    return () => {
-      if (container) {
-        container.removeEventListener('wheel', handleWheelZoom)
-      }
-    }
-  }, [])
 
   const date = useMemo(() => parseISO(currentDate), [currentDate])
   const localTzAbbr = useMemo(() => getTimezoneAbbr(date, homeTz), [date, homeTz])

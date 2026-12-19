@@ -190,7 +190,7 @@ export interface Calendar {
 }
 
 export type ViewType =
-  'month' | 'week' | '3day' | 'day' | 'agenda' | 'todo' | 'journal' | 'contacts' | 'year'
+  'month' | 'week' | '3day' | 'day' | 'agenda' | 'today' | 'todo' | 'journal' | 'contacts' | 'year'
 
 export interface CalendarState {
   events: CalendarEvent[]
@@ -414,7 +414,7 @@ export interface CalendarActions {
   closePreview: () => void
   openJournalModal: (date: string, startInCompose?: boolean) => void
   closeJournalModal: () => void
-  getEventsForDateRange: (start: string, end: string) => CalendarEvent[]
+  getEventsForDateRange: (start: string, end: string, includeOngoing?: boolean) => CalendarEvent[]
   getVisibleEvents: () => CalendarEvent[]
 }
 
@@ -473,6 +473,14 @@ export interface UserSettings {
   firstDayOfWeek: FirstDayOfWeek
   defaultDuration: DefaultDuration
   defaultView: ViewType
+  todayEnabled: boolean
+  overlapSuggestions: boolean
+  todayMotion: boolean
+  todayLocation: import('@/features/calendar/lib/todaySky').Coordinates | null
+  todayStartup: boolean
+  todaySouthernSeasons: boolean
+  todayHiddenSections: string[]
+  schedulingHours: import('@/lib/schedulingHours').SchedulingHours
   showWeekNumbers: boolean
   showWeekNumbersInSidebar: boolean
   eventDensity: EventDensity

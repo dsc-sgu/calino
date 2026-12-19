@@ -21,10 +21,13 @@ function otherDate(): string {
   return tomorrow.slice(0, 7) === localDate().slice(0, 7) ? tomorrow : localDate(-1)
 }
 
-async function seedAgendaItems(page: Page): Promise<void> {
-  const today = localDate()
+async function seedAgendaItems(
+  page: Page,
+  today = localDate(),
+  taskTitle = 'Agenda task'
+): Promise<void> {
   await page.addInitScript(
-    ({ calendarKey, today }: { calendarKey: string; today: string }) => {
+    ({ calendarKey, today, taskTitle }) => {
       try {
         if (sessionStorage.getItem('__calino_test_agenda_items')) return
         sessionStorage.setItem('__calino_test_agenda_items', '1')
@@ -95,7 +98,7 @@ async function seedAgendaItems(page: Page): Promise<void> {
             },
             {
               id: 'agenda-task',
-              title: 'Agenda task',
+              title: taskTitle,
               type: 'task',
               start: `${today}T00:00:00`,
               end: `${today}T00:00:00`,
@@ -137,7 +140,7 @@ async function seedAgendaItems(page: Page): Promise<void> {
         /* noop */
       }
     },
-    { calendarKey: 'calino-storage', today }
+    { calendarKey: 'calino-storage', today, taskTitle }
   )
 }
 
@@ -233,9 +236,9 @@ test('agenda indents subtasks and moves tasks and events between days', async ({
   })
   await expect
     .poll(async () =>
-      page.evaluate(() => {
+      page.evaluate(async () => {
         const events =
-          JSON.parse(localStorage.getItem('calino-storage') ?? '{}').state?.events ?? []
+          JSON.parse((await window.readStored('calino-storage')) ?? '{}').state?.events ?? []
         return events.find((event: { id: string }) => event.id === 'agenda-task')?.parentTaskId
       })
     )
@@ -246,9 +249,9 @@ test('agenda indents subtasks and moves tasks and events between days', async ({
 
   await expect
     .poll(async () =>
-      page.evaluate(() => {
+      page.evaluate(async () => {
         const events =
-          JSON.parse(localStorage.getItem('calino-storage') ?? '{}').state?.events ?? []
+          JSON.parse((await window.readStored('calino-storage')) ?? '{}').state?.events ?? []
         return events
           .filter(
             (event: { id: string }) => event.id === 'agenda-event' || event.id === 'agenda-task'
@@ -473,6 +476,21 @@ test('agenda colours a task row by its category like an event row', async ({ pag
   await expect(taskBar).toHaveCSS('background-color', 'rgb(59, 130, 246)')
 })
 
+test('mobile agenda keeps the checkbox visible beside a long task title', async ({ page }) => {
+  await page.setViewportSize({ width: 393, height: 852 })
+  await clearState(page)
+  const title = 'Prepare the monthly planning presentation for the entire design team'
+  await seedAgendaItems(page, localDate(), title)
+  await page.goto('/agenda')
+
+  const task = page.locator('[data-component="agenda-task"]').filter({ hasText: title })
+  await task.scrollIntoViewIfNeeded()
+  const checkbox = task.getByRole('checkbox')
+  await expect(checkbox).toBeInViewport({ ratio: 1 })
+  await checkbox.click()
+  await expect(checkbox).toBeChecked()
+})
+
 test('agenda uses a compact Tasks-style completion checkbox', async ({ page }) => {
   await clearState(page)
   await seedAgendaItems(page)
@@ -523,4 +541,39 @@ test('agenda collapses consecutive empty dates into a free-range row', async ({ 
   const freeRanges = page.locator('[data-component="agenda-free-range"]')
   await expect(freeRanges.first()).toContainText(/free$/)
   await expect.poll(() => freeRanges.count()).toBeGreaterThan(0)
+})
+
+test('add from a free range opens the chosen date', async ({ page }) => {
+  await clearState(page)
+  await seedAgendaItems(page)
+  await page.goto('/agenda')
+  const range = page.locator('[data-component="agenda-free-range"]').first()
+  await range.click()
+  const dates = page.locator('[data-component="agenda-free-add"]')
+  await expect(dates.first()).toBeVisible()
+  await expect(range).toContainText(`${await dates.count()} days free`)
+  const chosen = dates.nth(1)
+  const iso = await chosen.getAttribute('data-add-date')
+  await chosen.click()
+  await expect(page.locator('[data-component="event-start-date"]')).toHaveValue(
+    iso!.split('-').reverse().join('/')
+  )
+})
+
+test('add from an empty day opens its date', async ({ page }) => {
+  await clearState(page)
+  await page.clock.setFixedTime(new Date(2026, 1, 12, 12))
+  await seedAgendaItems(page, '2026-02-13')
+  await page.goto('/agenda')
+  await page.locator('[data-component="agenda-day-add"][data-add-date="2026-02-12"]').click()
+  await expect(page.locator('[data-component="event-start-date"]')).toHaveValue('12/02/2026')
+})
+
+test('add from an empty month follows navigation instead of using today', async ({ page }) => {
+  await clearState(page)
+  await page.clock.setFixedTime(new Date(2026, 1, 12, 12))
+  await page.goto('/agenda')
+  await page.getByRole('button', { name: 'Next', exact: true }).click()
+  await page.locator('[data-component="agenda-empty-add"]').click()
+  await expect(page.locator('[data-component="event-start-date"]')).toHaveValue('12/03/2026')
 })

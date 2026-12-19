@@ -22,7 +22,7 @@ If you've been looking for a beautiful, modern browser-based CalDAV calendar tha
 
 > **Active project:** Calino is under active development. New features and improvements ship regularly — please report bugs, they're more than welcome!
 
-<img width="1613" height="942" alt="image" src="https://github.com/user-attachments/assets/832356b1-0b20-4161-8083-06ff71934a16" />
+<img src="docs/screenshots/month-light-dark.webp" width="100%" alt="Calino's month view, split diagonally between the light and dark themes" />
 (more screenshots at the bottom)
 
 ### JMAP
@@ -44,6 +44,10 @@ Using Pangolin, Cloudflare Access, or a similar gateway in front of your server?
 Like Calino in your browser? There's a native, standalone Android app too: [Ivan-Malinovski/calino-android](https://github.com/Ivan-Malinovski/calino-android). It's built from scratch in Kotlin and Jetpack Compose, with no WebView.
 
 This repository also builds a Capacitor-wrapped Android app with OS-level reminders, background calendar mirroring, and optional BYOK AI photo extraction. The AI provider receives the image and prompt when you choose to use that feature. Find the latest APK in the [GitHub Releases page](https://github.com/Ivan-Malinovski/calino/releases).
+
+## Desktop app
+
+Calino also runs as a standalone desktop app on Windows and Linux, built with [Tauri](https://tauri.app) from the same web app. It syncs with CalDAV servers without needing CORS headers or a proxy, keeps running in the system tray so reminders still arrive, and on Windows 11 matches its title bar to your theme. Installers, a portable Windows executable, an AppImage, `.deb` and `.rpm` packages are attached to each [GitHub Release](https://github.com/Ivan-Malinovski/calino/releases); NixOS users can use the flake in `desktop/`. See [`desktop/README.md`](./desktop/README.md) for installation and development.
 
 ---
 
@@ -169,7 +173,7 @@ Calino is a static React app — host it anywhere that serves HTML/JS.
 1. Build: `pnpm build`
 2. Serve the `dist/` folder (make sure SPA fallback is configured — see below)
 
-Most user data, including CalDAV account metadata and credentials, lives in the browser's `localStorage`; large raw ICS documents, attachments, and contact photos use IndexedDB. There is no backend or central Calino application server.
+CalDAV account metadata, credentials, and settings live in the browser's `localStorage`; events, contacts, raw ICS documents, attachments, and contact photos use IndexedDB. There is no backend or central Calino application server.
 
 For a private-network deployment that must connect directly to a plain-HTTP
 CalDAV server, build with `CALINO_SELF_HOSTED=true pnpm build`. The DAV server
@@ -280,17 +284,17 @@ restrictions reduce open-relay and SSRF risk; see [`docs/CORS_PROXY.md`](./docs/
 
 ## Mobile month and task view
 
-<img width="357" height="774" alt="image" src="https://github.com/user-attachments/assets/609e3443-ac80-4116-94d5-fe13b97a0673" />
-<img width="357" height="774" alt="image" src="https://github.com/user-attachments/assets/3e1d565a-a066-4452-a389-3cb847953b3e" />
+<img src="docs/screenshots/mobile-month.webp" width="357" alt="Month view on a phone, with the agenda list below" />
+<img src="docs/screenshots/mobile-tasks.webp" width="357" alt="Task list on a phone" />
 
 ## Desktop tasks and journal (the journal has markdown support!)
 
-<img width="1224" height="925" alt="image" src="https://github.com/user-attachments/assets/cdd8cb01-8a5e-4a7b-b83f-dfdec8158512" />
-<img width="1221" height="925" alt="image" src="https://github.com/user-attachments/assets/4037bd13-755c-4e2a-a4a3-57544afb60c9" />
+<img src="docs/screenshots/tasks.webp" width="100%" alt="Desktop task list grouped into overdue, this week and later" />
+<img src="docs/screenshots/journal.webp" width="100%" alt="A journal entry with rendered markdown, in the dark theme" />
 
 ## Quickly create events through Natural Language Processing in the Command Palette (no AI)
 
-<img width="640" height="244" alt="image" src="https://github.com/user-attachments/assets/7e6623f7-5f12-4b44-a74b-8cce3fb1bf94" />
+<img src="docs/screenshots/command-palette.webp" width="634" alt="Command palette turning a typed sentence into an event" />
 
 
 ## Tech Stack
