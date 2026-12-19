@@ -1184,11 +1184,11 @@ describe('PR 146: VTODO completion serialization', () => {
     expect(back.percentComplete).toBeLessThan(100)
   })
 
-  it('preserves CANCELLED, which the parser reports as completed', () => {
-    // icalVtodoToCalendarEvent maps CANCELLED to `completed: true`, so keying
-    // the written STATUS off `completed` would silently rewrite every foreign
-    // client's cancelled task as COMPLETED.
-    const back = roundTrip({ completed: true, taskStatus: 'CANCELLED' })
+  it('keeps cancellation distinct even when stale completion metadata is present', () => {
+    const back = roundTrip({ completed: true, taskStatus: 'CANCELLED', percentComplete: 100, completedAt: '2026-03-01T10:00:00Z' })
+    expect(back.completed).toBe(false)
+    expect(back.completedAt).toBeUndefined()
+    expect(back.percentComplete).toBeUndefined()
     expect(back.taskStatus).toBe('CANCELLED')
   })
 })
@@ -1299,6 +1299,24 @@ describe('Issue 256: DUE-only recurring VTODO keeps its TZID on the synthesized 
     const out = calendarEventToIcalVtodo(task, vtodo).toString()
     expect(out).toContain('DTSTART;TZID=Europe/Brussels:20261105T134501')
     expect(out).toContain('DUE;TZID=Europe/Brussels:20261105T134501')
+  })
+
+  it('drops the old TZID when the task is rewritten as a floating wall clock', () => {
+    const vtodo = new ICAL.Component(ICAL.parse(ics)).getFirstSubcomponent('vtodo')!
+    const task = icalVtodoToCalendarEvent(vtodo, 'c1')
+    const out = calendarEventToIcalVtodo(
+      {
+        ...task,
+        timezone: undefined,
+        start: '2026-11-05T21:00:00',
+        dueDate: '2026-11-05T21:00:00',
+      },
+      vtodo
+    ).toString()
+    // ical.js's updatePropertyWithValue keeps the property's parameters; the
+    // old TZID must be removed or clients read 21:00 as 21:00 Brussels.
+    expect(out).toContain('DUE:20261105T210000')
+    expect(out).not.toContain('TZID=')
   })
 
   it('still takes the zone from DTSTART when both are present', () => {

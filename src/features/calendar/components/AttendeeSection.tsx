@@ -1,5 +1,7 @@
+import { useConfigStore } from '@/store/configStore'
 import {
   useCallback,
+  useEffect,
   useId,
   useLayoutEffect,
   useMemo,
@@ -94,6 +96,8 @@ export function AttendeeSection({
   const [active, setActive] = useState(-1)
   const listId = useId()
   const inputRef = useRef<HTMLInputElement>(null)
+  const attendeeListRef = useRef<HTMLDivElement>(null)
+  const justAdded = useRef(false)
   const [listStyle, setListStyle] = useState<CSSProperties>({})
 
   // A half-typed address is an unsaved change too: the form around it must
@@ -127,6 +131,7 @@ export function AttendeeSection({
   // Everyone met in an event or task, owning a shared calendar, or in the
   // address book, best first. Built only while the list is open, from what the
   // browser already holds: typing never makes a request.
+  const rules = useConfigStore((state) => state.attendeeSuggestions)
   const organizerEmail = organizer?.email
   const suggestions = useMemo((): AttendeeSuggestion[] => {
     if (!suggestionsOpen) return []
@@ -143,17 +148,20 @@ export function AttendeeSection({
       calendarOwners,
       contacts: contactPeople(contacts),
       ownAddresses,
+      rules,
     })
-  }, [suggestionsOpen, events, calendars, contacts, organizerEmail])
+  }, [suggestionsOpen, events, calendars, contacts, organizerEmail, rules])
 
   const matches = useMemo(
     () =>
       matchAttendeeSuggestions(
         suggestions,
         inputValue,
-        attendees.map((attendee) => attendee.email)
+        attendees.map((attendee) => attendee.email),
+        undefined,
+        rules
       ),
-    [suggestions, inputValue, attendees]
+    [suggestions, inputValue, attendees, rules]
   )
   const listShown = suggestionsOpen && matches.length > 0
   const activeOption = listShown && active >= 0 && active < matches.length ? active : -1
@@ -226,6 +234,13 @@ export function AttendeeSection({
     })
   }, [attendees, organizer, event, startIso, endIso, timeFormat])
 
+  // A new guest goes to the end of a list that scrolls, so bring it into view.
+  useEffect(() => {
+    if (!justAdded.current) return
+    justAdded.current = false
+    attendeeListRef.current?.lastElementChild?.scrollIntoView?.({ block: 'nearest' })
+  }, [attendees])
+
   const handleEmailAttendees = (): void => {
     if (!mailto) return
     if (mailto.truncated) {
@@ -260,6 +275,7 @@ export function AttendeeSection({
       rsvp: true,
     }
 
+    justAdded.current = true
     onAttendeesChange([...attendees, newAttendee])
     setInputValue('')
     setInputError('')
@@ -409,7 +425,7 @@ export function AttendeeSection({
       )}
 
       {attendees.length > 0 && (
-        <div className={styles.attendeeList} data-component="attendee-list">
+        <div ref={attendeeListRef} className={styles.attendeeList} data-component="attendee-list">
           {attendees.map((att) => (
             <div key={att.email} className={styles.attendeeRow}>
               <div className={styles.attendeeAvatar}>{getInitials(att.email, att.name)}</div>

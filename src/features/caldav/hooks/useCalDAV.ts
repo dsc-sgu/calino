@@ -1,4 +1,5 @@
 import { useState, useCallback, useContext, useEffect, useMemo } from 'react'
+import { Capacitor } from '@capacitor/core'
 import { addDays } from 'date-fns'
 import type { RollingWritePlan } from '@/types'
 import type { CalendarEvent } from '@/types'
@@ -9,6 +10,7 @@ import {
   showUnreadableResourcesNotification,
 } from '@/lib/toast'
 import { hrefKey } from '@/lib/hrefKey'
+import { isCacheSaved } from '@/lib/cacheStorage'
 import i18n from '@/lib/i18n'
 import type {
   CalDAVAccount,
@@ -23,7 +25,8 @@ import type {
   PendingChange,
   ServerSubscription,
 } from '../types'
-import { davUrlKey, unwrapFetchEvents } from '../client/CalDAVClient'
+import { davUrlKey, isStrongEtag, unwrapFetchEvents } from '../client/CalDAVClient'
+import { DEFAULT_CALENDAR_COLOR } from '@/config'
 import { createCalendarBackend } from '../client/createBackend'
 import type { CalendarBackend } from '../client/CalendarBackend'
 import {
@@ -38,6 +41,8 @@ import {
   type ConnectionOptions,
 } from '../client/discovery'
 import { CalDAVConnectionError } from '../client/errors'
+import { resolveProvisioningProxy } from '../client/provisioning'
+import { isHeadless } from '@/lib/headlessBridge'
 import {
   saveCredentials,
   getCredentialById,
@@ -45,9 +50,10 @@ import {
   updateCredential,
 } from '../client/credentials'
 import { parseICALDataAsyncWithStatus } from '../adapter/iCalendarAdapter'
+import { keepStoredOverrideId } from '../sync/keepStoredOverrideId'
 import { detectUidCollisions, type ParsedWithHref } from '../sync/detectUidCollisions'
 import { putAttachments } from '@/lib/attachmentStore'
-import { putRawIcs, deleteRawIcs } from '@/lib/rawIcsStore'
+import { getRawIcs, putRawIcs, deleteRawIcs } from '@/lib/rawIcsStore'
 import { mapWithConcurrency, CALDAV_FETCH_CONCURRENCY } from '@/lib/mapWithConcurrency'
 import * as storage from '../sync/accountStorage'
 import {
@@ -59,6 +65,7 @@ import { SyncEngine, eventResourceFilename, resourceIsInCollection } from '../sy
 import { moveEventGroup, MoveLostSourceError } from '../sync/moveEvent'
 import type { MoveResult } from '../sync/moveEvent'
 import { pendingGuardedEventIds } from '../sync/pendingChanges'
+import { protectedDraftIds } from '../sync/localDrafts'
 import { CalDAVContext } from './calDAVContext'
 import { useCalendarStore } from '@/store/calendarStore'
 import { useSettingsStore } from '@/store/settingsStore'
@@ -122,7 +129,6 @@ function enqueueRollingWrite<T>(key: string, task: () => Promise<T>): Promise<T>
   return result
 }
 
-
 /**
  * Resources already reported as unreadable, as `calendarId|hrefKey`. They are
  * retried every cycle, so without this the same toast would repeat on each sync
@@ -164,6 +170,19 @@ function pendingChangeTitle(change: PendingChange): string {
   }
 }
 
+// Replace the intent before awaiting credentials. Otherwise an older replay
+// can race this save, or overwrite it using its newly committed version.
+function hasQueuedWrite(calendarId: string, eventId: string): boolean {
+  return storage
+    .getPendingChanges()
+    .some(
+      (c) =>
+        c.eventId === eventId &&
+        c.calendarId === calendarId &&
+        (c.type === 'create' || c.type === 'update' || c.type === 'delete')
+    )
+}
+
 /** The resource href a write for `event` targets — mirrors SyncEngine. */
 function eventWriteHref(event: CalendarEvent, calendar: { url: string }): string {
   return event.resourceHref && resourceIsInCollection(event.resourceHref, calendar.url)
@@ -171,34 +190,61 @@ function eventWriteHref(event: CalendarEvent, calendar: { url: string }): string
     : `${calendar.url}${eventResourceFilename(event.id)}`
 }
 
-/**
- * Apply a queued update, recovering from a stale-etag 412 exactly once:
- * re-fetch the resource's current etag and re-apply against it. Never replay
- * the dead etag — that is what 412s forever. A second 412 (or any other error
- * from the re-apply) propagates to the caller's classifier.
- */
-async function applyUpdateWithStaleEtagRecovery(
-  engine: SyncEngine,
+// A fresh tag alone says nothing about whether somebody else edited the
+// resource. Compare the entire original (including exceptions and unmodelled
+// fields) and use only a tag returned WITH the current body. A newer sync may
+// already have replaced our cached original, so require its tag to match too.
+async function replayConditional<T>(
   client: CalendarBackend,
-  event: CalendarEvent,
-  groupedEvents: CalendarEvent[],
-  useGroup: boolean,
+  calendarUrl: string,
+  href: string,
   etag: string,
-  href: string | undefined
-): Promise<{ url: string; etag: string }> {
-  const attempt = (withEtag: string) =>
-    useGroup
-      ? engine.updateEventGroup(groupedEvents, withEtag)
-      : engine.updateEvent({ ...event, etag: withEtag }, withEtag)
-
-  try {
-    return await attempt(etag)
-  } catch (err) {
-    if ((err as { status?: number } | undefined)?.status !== 412) throw err
-    const freshEtag = href ? await client.fetchEtag(href) : ''
-    if (!freshEtag) throw err
-    return await attempt(freshEtag)
+  current: () => boolean,
+  write: (tag: string) => Promise<T>,
+  onConflict: (remote?: string) => void,
+  reviewed = false
+): Promise<{ result: T } | undefined> {
+  // DAV must not turn an absent/weak validator into an unconditional write.
+  // JMAP uses opaque version tokens rather than HTTP entity tags.
+  if (!client.readCalendarObject || isStrongEtag(etag)) {
+    try {
+      return { result: await write(etag) }
+    } catch (err) {
+      if (!current()) return
+      if ((err as { status?: number })?.status !== 412) throw err
+    }
   }
+  if (reviewed) {
+    onConflict()
+    return
+  }
+  const [base, remote] = await Promise.all([
+    getRawIcs(href).catch(() => undefined),
+    client.readCalendarObject
+      ? client.readCalendarObject(calendarUrl, href)
+      : client.fetchResourceByHref(href),
+  ])
+  if (!current()) return
+  // XML multiget normalizes CRLF to LF; GET can preserve the original CRLF.
+  const unchanged =
+    etag &&
+    base?.etag === etag &&
+    base.ics &&
+    base.ics.replace(/\r\n/g, '\n') === remote?.data?.replace(/\r\n/g, '\n')
+  if (
+    remote?.etag &&
+    (!client.readCalendarObject || isStrongEtag(remote.etag)) &&
+    remote.data &&
+    (unchanged || useSettingsStore.getState().conflictResolution === 'local-wins')
+  ) {
+    try {
+      return { result: await write(remote.etag) }
+    } catch (err) {
+      if (!current()) return
+      if ((err as { status?: number })?.status !== 412) throw err
+    }
+  }
+  onConflict(remote?.data)
 }
 
 /**
@@ -295,6 +341,19 @@ async function collectParsedWithHref(
   const result: ParsedWithHref[] = []
   let hadParseFailures = false
   const failedHrefs: string[] = []
+  // A pull precedes replay. Don't replace the original bytes (or inline
+  // attachments) behind a pending write with the version we must compare.
+  const pendingHrefs = new Set<string>()
+  for (const change of storage.getPendingChanges()) {
+    if (change.calendarId !== calendarId || !change.data) continue
+    if (change.type !== 'update' && change.type !== 'delete') continue
+    try {
+      const event = JSON.parse(change.data) as CalendarEvent
+      if (event.resourceHref) pendingHrefs.add(hrefKey(event.resourceHref))
+    } catch {
+      // A damaged queue entry must not prevent other resources from syncing.
+    }
+  }
   for (const eventData of fetchedEvents) {
     if (!eventData.data || !eventData.data.trim()) {
       hadParseFailures = true
@@ -312,7 +371,10 @@ async function collectParsedWithHref(
     //
     // Non-fatal: failing to cache an original must never break a sync, it just
     // costs a fall back to the previous from-scratch behaviour.
-    await putRawIcs(eventData.url, calendarId, eventData.data, eventData.etag).catch(() => {})
+    const pending = pendingHrefs.has(hrefKey(eventData.url))
+    if (!pending) {
+      await putRawIcs(eventData.url, calendarId, eventData.data, eventData.etag).catch(() => {})
+    }
 
     const parsed = await parseICALDataAsyncWithStatus(eventData.data, calendarId)
     if (parsed.hadParseFailures) {
@@ -324,7 +386,7 @@ async function collectParsedWithHref(
       if (parsedEvent.attachments && parsedEvent.attachments.length > 0) {
         const hasInline = parsedEvent.attachments.some((att) => att.href.startsWith('data:'))
         if (hasInline) {
-          await putAttachments(parsedEvent.id, parsedEvent.attachments)
+          if (!pending) await putAttachments(parsedEvent.id, parsedEvent.attachments)
           parsedEvent = {
             ...parsedEvent,
             attachments: parsedEvent.attachments.map((att) => ({
@@ -419,6 +481,9 @@ export interface UseCalDAVReturn {
   testAccount: (accountId: string) => Promise<ProbeResult>
   syncAccount: (accountId: string) => Promise<void>
   syncAll: () => Promise<void>
+  /** Clear every CalDAV change cursor, then sync everything from scratch. Waits
+   *  out an in-flight sync first so it cannot re-commit the old cursors. */
+  resyncAll: () => Promise<void>
   createEvent: (calendarId: string, event: CalendarEvent) => Promise<void>
   updateEvent: (calendarId: string, event: CalendarEvent) => Promise<void>
   createEventGroup: (calendarId: string, events: CalendarEvent[]) => Promise<void>
@@ -480,7 +545,7 @@ export function useCalDAVInstance(): UseCalDAVReturn {
 
   // Bug 23 fix: prevent concurrent execution of processPendingChanges
   // Process any pending changes that failed in previous sessions
-  const processPendingChanges = useCallback(async (): Promise<void> => {
+  const processPendingChanges = useCallback(async () => {
     if (isProcessingRef.current) return
     isProcessingRef.current = true
 
@@ -505,6 +570,10 @@ export function useCalDAVInstance(): UseCalDAVReturn {
       let failed = 0
 
       for (const change of changes) {
+        // A later edit can replace this snapshot at any await, including
+        // while a previous entry in this batch was being processed.
+        const current = (): boolean => storage.getPendingChanges().some((c) => c.id === change.id)
+        if (change.conflict || !current()) continue
         // Bug 18 fix: enforce retry limit
         if (change.retryCount >= MAX_RETRIES) {
           console.warn(
@@ -565,23 +634,16 @@ export function useCalDAVInstance(): UseCalDAVReturn {
           continue
         }
 
+        const calendar = allCalendars.find((c) => c.id === change.calendarId)
+        const account = allAccounts.find((a) => a.id === calendar?.accountId)
+        // Missing discovery data or temporarily locked credentials are not
+        // failed server writes. Explicit removals retire their own entries.
+        if (!calendar || !account) continue
+        const credential = await Promise.resolve(getCredentialById(account.credentialId)).catch(
+          () => undefined
+        )
+        if (!credential || !current()) continue
         try {
-          const calendar = allCalendars.find((c) => c.id === change.calendarId)
-          const account = allAccounts.find((a) => a.id === calendar?.accountId)
-
-          if (!calendar || !account) {
-            failed++
-            storage.updatePendingChangeRetry(change.id)
-            continue
-          }
-
-          const credential = await getCredentialById(account.credentialId)
-          if (!credential) {
-            failed++
-            storage.updatePendingChangeRetry(change.id)
-            continue
-          }
-
           const client = await createCalendarBackend(
             account.serverUrl,
             credential,
@@ -590,12 +652,41 @@ export function useCalDAVInstance(): UseCalDAVReturn {
           )
           const engine = new SyncEngine(client, change.calendarId)
 
-          // N1 — the update/delete second-412 handlers finish the change
-          // themselves (toast + removePendingChange + failed++). A bare `break`
-          // would fall through to the post-switch success cleanup below
-          // (double-counting succeeded and re-calling removePendingChange), so
-          // they set this flag and the loop continues here instead.
-          let conflictHandled = false
+          if (!current()) continue
+          const pauseConflict = (remote?: string): void => {
+            // Keep the durable payload AND its reconciliation guard until
+            // another edit or explicit conflict resolution. No repeated background toasts.
+            storage.setPendingConflict(change.id, true)
+            storeUpdateEvent(change.eventId, { syncStatus: 'failed' })
+            lastAttemptAtByChangeId.delete(change.id)
+            retryAfterByChangeId.delete(change.id)
+            if (useSettingsStore.getState().conflictResolution === 'ask') {
+              const conflict: ConflictInfo = {
+                eventId: change.eventId,
+                localVersion: change.data,
+                serverVersion: remote,
+                resolution: 'ask',
+              }
+              setSyncState((prev) => ({
+                ...prev,
+                conflicts: [
+                  ...prev.conflicts.filter((c) => c.eventId !== change.eventId),
+                  conflict,
+                ],
+              }))
+            }
+            showToast(
+              i18n.t(
+                change.type === 'delete'
+                  ? 'errors:pending.staleEtagDeleteConflict'
+                  : 'errors:pending.staleEtagUpdateConflict',
+                {
+                  title: pendingChangeTitle(change) || i18n.t('errors:pending.thisEvent'),
+                }
+              )
+            )
+            failed++
+          }
 
           switch (change.type) {
             case 'create': {
@@ -610,6 +701,10 @@ export function useCalDAVInstance(): UseCalDAVReturn {
                 events.length > 1
                   ? await engine.putEventGroup(events.map((e) => ({ ...e, sequence: 0 })))
                   : await engine.pushEvent({ ...event, sequence: 0 })
+              if (!current()) {
+                storage.rebasePendingWrite(change, url, etag)
+                continue
+              }
               storeUpdateEvent(change.eventId, { resourceHref: url, etag, syncStatus: 'synced' })
               for (const groupedEvent of events.slice(1)) {
                 storeUpdateEvent(groupedEvent.id, {
@@ -628,6 +723,7 @@ export function useCalDAVInstance(): UseCalDAVReturn {
                 ? state.events.filter(
                     (candidate) =>
                       candidate.calendarId === change.calendarId &&
+                      (!candidate.resourceHref || candidate.resourceHref === event.resourceHref) &&
                       Boolean(candidate.recurrenceId) &&
                       (candidate.uid === uid || candidate.recurrenceMasterId === event.id)
                   )
@@ -642,63 +738,29 @@ export function useCalDAVInstance(): UseCalDAVReturn {
                 groupedEvents.some((candidate) => !candidate.recurrenceId)
               const masterForHref =
                 groupedEvents.find((candidate) => !candidate.recurrenceId) ?? event
-              // #163 — the etag in the queued payload is a snapshot taken when
-              // the direct write failed, so for a 412 it is exactly the etag
-              // the server just rejected. Replaying it 412s by construction and
-              // burns the single stale-etag recovery attempt on a request that
-              // could not have succeeded. The store's copy of the same resource
-              // is refreshed by every successful write and by every sync, so
-              // prefer it; the snapshot is only a fallback for an event that is
-              // no longer in the store.
-              //
-              // The If-Match here guards `masterForHref`'s resource, so that is
-              // the event whose etag must be current — for an override write
-              // that is a live sibling, not the queued payload at all.
-              const liveEtag = state.events.find(
-                (candidate) => candidate.id === masterForHref.id
-              )?.etag
-              try {
-                const { url, etag } = await applyUpdateWithStaleEtagRecovery(
-                  engine,
-                  client,
-                  event,
-                  groupedEvents,
-                  useGroup,
-                  liveEtag || event.etag || '',
-                  eventWriteHref(masterForHref, calendar)
-                )
-                for (const groupedEvent of groupedEvents) {
-                  storeUpdateEvent(groupedEvent.id, {
-                    resourceHref: url,
-                    etag,
-                    syncStatus: 'synced',
-                  })
-                }
-                // Mark as synced in the store
-                storeUpdateEvent(change.eventId, {
-                  resourceHref: url,
-                  etag,
-                  syncStatus: 'synced',
-                })
-              } catch (err) {
-                if ((err as { status?: number } | undefined)?.status === 412) {
-                  // Even re-applied against a fresh etag the server still
-                  // refuses: the resource changed again mid-recovery. Do not
-                  // loop — surface the conflict and keep the local edit (it
-                  // stays in the store with syncStatus 'failed').
-                  showToast(
-                    i18n.t('errors:pending.staleEtagUpdateConflict', {
-                      title: pendingChangeTitle(change) || i18n.t('errors:pending.thisEvent'),
-                    })
-                  )
-                  lastAttemptAtByChangeId.delete(change.id)
-                  retryAfterByChangeId.delete(change.id)
-                  storage.removePendingChange(change.id)
-                  failed++
-                  conflictHandled = true
-                  break
-                }
-                throw err
+              // Only the queued base (or a known predecessor's acknowledgement)
+              // authorizes this write. A live tag may belong to another edit.
+              const response = await replayConditional(
+                client,
+                calendar.url,
+                eventWriteHref(masterForHref, calendar),
+                event.etag || '',
+                current,
+                (tag) =>
+                  useGroup
+                    ? engine.updateEventGroup(groupedEvents, tag)
+                    : engine.updateEvent({ ...event, etag: tag }, tag),
+                pauseConflict,
+                change.reviewed
+              )
+              if (!response) continue
+              const { url, etag } = response.result
+              if (!current()) {
+                storage.rebasePendingWrite(change, url, etag)
+                continue
+              }
+              for (const groupedEvent of groupedEvents) {
+                storeUpdateEvent(groupedEvent.id, { resourceHref: url, etag, syncStatus: 'synced' })
               }
               break
             }
@@ -710,12 +772,9 @@ export function useCalDAVInstance(): UseCalDAVReturn {
               const sourceCalendar = allCalendars.find((c) => c.id === parsed.sourceCalendarId)
               // Source unresolvable (account removed mid-flight): retry rather
               // than push a half-move.
-              if (!sourceCalendar) {
-                failed++
-                storage.updatePendingChangeRetry(change.id)
-                continue
-              }
+              if (!sourceCalendar) continue
               const sourceEngine = await engineForCalendar(sourceCalendar, client, account.id)
+              if (!sourceEngine || !current()) continue
 
               let result: MoveResult
               try {
@@ -811,7 +870,7 @@ export function useCalDAVInstance(): UseCalDAVReturn {
               const eventUrl =
                 pendingEvent?.resourceHref ||
                 `${calendar.url}${eventResourceFilename(change.eventId)}`
-              if (!etag) {
+              if (!pendingEvent) {
                 const eventInStore = useCalendarStore
                   .getState()
                   .events.find((e) => e.id === change.eventId)
@@ -820,38 +879,17 @@ export function useCalDAVInstance(): UseCalDAVReturn {
               if (caldavDebugMode) {
                 console.log('[CalDAV] Deleting event from server:', eventUrl, 'etag:', etag)
               }
-              try {
-                await engine.deleteEvent(eventUrl, etag)
-              } catch (err) {
-                if ((err as { status?: number } | undefined)?.status !== 412) throw err
-                // Stale If-Match: re-fetch the current etag and retry once.
-                const freshEtag = await client.fetchEtag(eventUrl)
-                if (!freshEtag) throw err
-                try {
-                  await engine.deleteEvent(eventUrl, freshEtag)
-                } catch (retryErr) {
-                  if ((retryErr as { status?: number } | undefined)?.status !== 412) {
-                    throw retryErr
-                  }
-                  // Even against a fresh etag the server still refuses: the
-                  // resource changed again mid-recovery. Do not loop — surface
-                  // the conflict and keep the local event (it stays in the
-                  // store with syncStatus 'failed' so the user can see it and
-                  // delete again). Mirrors the update path's second-412
-                  // handling.
-                  showToast(
-                    i18n.t('errors:pending.staleEtagDeleteConflict', {
-                      title: pendingChangeTitle(change) || i18n.t('errors:pending.thisEvent'),
-                    })
-                  )
-                  lastAttemptAtByChangeId.delete(change.id)
-                  retryAfterByChangeId.delete(change.id)
-                  storage.removePendingChange(change.id)
-                  failed++
-                  conflictHandled = true
-                  break
-                }
-              }
+              const response = await replayConditional(
+                client,
+                calendar.url,
+                eventUrl,
+                etag,
+                current,
+                (tag) => engine.deleteEvent(eventUrl, tag),
+                pauseConflict,
+                change.reviewed
+              )
+              if (!response || !current()) continue
               // Remove from the store: a failed delete re-adds the event with
               // syncStatus='failed' (see deleteEventFn catch), so on a successful
               // retry we must clear it or it lingers as a ghost (gone on server,
@@ -861,12 +899,13 @@ export function useCalDAVInstance(): UseCalDAVReturn {
             }
           }
 
-          if (conflictHandled) continue
+          if (!current()) continue
 
           storage.removePendingChange(change.id)
           retryAfterByChangeId.delete(change.id)
           succeeded++
         } catch (err) {
+          if (!current()) continue
           const disposition = classifyPendingChangeError(err, change.type)
           switch (disposition.kind) {
             case 'retry':
@@ -914,6 +953,7 @@ export function useCalDAVInstance(): UseCalDAVReturn {
       console.log(
         `[CalDAV] Pending changes processed: ${succeeded} succeeded, ${failed} failed, ${remaining.length} remaining`
       )
+      return { succeeded, failed }
     } finally {
       isProcessingRef.current = false
     }
@@ -1290,7 +1330,10 @@ export function useCalDAVInstance(): UseCalDAVReturn {
         // truthful description of what we hold, and the next sync can go
         // incremental. Captured-before is deliberate: anything written to the
         // server during the import is simply reported again next cycle.
+        const eventsSaved = await isCacheSaved('calino-storage')
         for (const { cal, hadComponentFailures } of fetchedPerCalendar) {
+          // Without the events on disk, the next launch must list them again.
+          if (!eventsSaved) break
           if (hadComponentFailures || calendarsWithParseFailures.has(cal.id)) {
             // The successful component reports are still useful for importing
             // events, but their combined listing is incomplete or could not be
@@ -1466,6 +1509,7 @@ export function useCalDAVInstance(): UseCalDAVReturn {
     if (account) {
       deleteCredential(account.credentialId)
       const accountCalendars = storage.getCalendarsByAccountId(accountId)
+      storage.discardCalendarChanges(new Set(accountCalendars.map((cal) => cal.id)))
       for (const cal of accountCalendars) {
         storeDeleteCalendar(cal.id)
       }
@@ -1571,16 +1615,20 @@ export function useCalDAVInstance(): UseCalDAVReturn {
             owners ? { owner: owners.get(davUrlKey(url)) } : {}
 
           const storedByUrl = new Map(accountCalendars.map((calendar) => [calendar.url, calendar]))
-          const serverUrls = new Set(serverCalendars.map((calendar) => calendar.url))
-          const discoveredCalendars = accountCalendars.filter((calendar) =>
-            serverUrls.has(calendar.url)
-          )
+          const byUrl = new Map(serverCalendars.map((calendar) => [calendar.url, calendar]))
+          // Use today's capabilities for task recovery, but keep the last *committed*
+          // cursors. Otherwise discovery can cause a second full listing next sync.
+          const discoveredCalendars = accountCalendars.flatMap<CalDAVCalendar>((calendar) => {
+            const fresh = byUrl.get(calendar.url)
+            if (!fresh) return []
+            return [{ ...calendar, supportedComponents: fresh.supportedComponents }]
+          })
           const caldavDebugMode = useSettingsStore.getState().caldavDebugMode
 
           // A collection deleted by another CalDAV client must not remain in
           // the sidebar or be fetched during this sync.
           for (const storedCalendar of accountCalendars) {
-            if (!serverUrls.has(storedCalendar.url)) {
+            if (!byUrl.has(storedCalendar.url)) {
               storage.deleteCalendar(storedCalendar.id)
               storeDeleteCalendar(storedCalendar.id)
             }
@@ -1590,10 +1638,15 @@ export function useCalDAVInstance(): UseCalDAVReturn {
             const storedCalendar = storedByUrl.get(serverCalendar.url)
             if (storedCalendar) {
               // Collection metadata is server-authoritative. Keep UI-owned
-              // visibility and default-calendar preferences intact.
+              // visibility and default-calendar preferences intact. Color is
+              // applied only when the server's value has moved since we last
+              // saw it, so a color chosen here survives a server that rejects
+              // or never stores calendar-color, while a later change made by
+              // another client still arrives.
+              const serverColorChanged = serverCalendar.color !== storedCalendar.serverColor
               const updates = {
                 name: serverCalendar.name,
-                color: serverCalendar.color,
+                ...(serverColorChanged ? { color: serverCalendar.color } : {}),
                 supportedComponents: serverCalendar.supportedComponents,
                 readOnly: serverCalendar.readOnly,
                 isSubscribed: serverCalendar.isSubscribed,
@@ -1601,6 +1654,7 @@ export function useCalDAVInstance(): UseCalDAVReturn {
               }
               storage.updateCalendar(storedCalendar.id, {
                 ...updates,
+                serverColor: serverCalendar.color,
                 ...ownerOf(serverCalendar.url),
               })
               storeUpdateCalendar(storedCalendar.id, updates)
@@ -1674,13 +1728,17 @@ export function useCalDAVInstance(): UseCalDAVReturn {
          * Persist a calendar's change cursors. Called only after that
          * calendar's changes have been fully applied — a token committed any
          * earlier moves the cursor past changes we never stored, and the
-         * server will never mention them again.
+         * server will never mention them again. "Stored" means on disk: if the
+         * cache write failed, a reload would bring back the older events.
          */
-        const commitCursors = (
+        const commitCursors = async (
           calendarId: string,
           syncToken: string | null,
-          ctag: string | null
-        ): void => {
+          ctag: string | null,
+          recoverTasks = false
+        ): Promise<void> => {
+          if (!(await isCacheSaved('calino-storage'))) return
+          if (recoverTasks) storage.updateCalendar(calendarId, { taskStatusVersion: 1 })
           if (syncToken) storage.updateCalendar(calendarId, { syncToken })
           if (ctag) storage.updateCalendar(calendarId, { ctag })
         }
@@ -1688,7 +1746,11 @@ export function useCalDAVInstance(): UseCalDAVReturn {
         for (const cal of calendarsToSync) {
           try {
             const fresh = freshCursors.get(cal.id) ?? { ctag: null, syncToken: null }
-            const storedToken = cal.syncToken ?? null
+            // Earlier clients discarded cancelled masters even after advancing the cursor.
+            const recoverTasks =
+              !cal.taskStatusVersion &&
+              (!cal.supportedComponents?.length || cal.supportedComponents.includes('VTODO'))
+            const storedToken = recoverTasks ? null : (cal.syncToken ?? null)
 
             // ctag is a change hint, not a tombstone authority — and it is
             // only trusted to mean "skip" when we also hold a sync token, i.e.
@@ -1778,7 +1840,7 @@ export function useCalDAVInstance(): UseCalDAVReturn {
 
               if (changes.length === 0) {
                 // Nothing changed server-side; the cursor still advances.
-                commitCursors(cal.id, nextToken, fresh.ctag)
+                await commitCursors(cal.id, nextToken, fresh.ctag)
                 continue
               }
             } else {
@@ -1795,14 +1857,6 @@ export function useCalDAVInstance(): UseCalDAVReturn {
               }
             }
 
-            // Snapshot pending local changes after the network fetch, as late as
-            // possible before reconciliation. They must win over remote state.
-            const pendingLocalChangeIds = pendingGuardedEventIds(storage.getPendingChanges())
-            // Also skip events whose server DELETE is in flight right now: on the
-            // happy path no pending-change tombstone is written, so without this a
-            // sync racing the delete would re-add the event.
-            for (const id of inFlightDeletes) pendingLocalChangeIds.add(id)
-
             // Get events that belong to this calendar, indexed by id for O(1) lookup
             const calendarEvents = currentEvents.filter((e) => e.calendarId === cal.id)
             const calendarEventsById = new Map(calendarEvents.map((e) => [e.id, e]))
@@ -1818,6 +1872,21 @@ export function useCalDAVInstance(): UseCalDAVReturn {
             } = await collectParsedWithHref(fetchedEvents, cal.id)
             for (const href of failedHrefs) unreadableThisSync.push(`${cal.id}|${hrefKey(href)}`)
 
+            // Snapshot pending local changes after the network fetch, as late as
+            // possible before reconciliation. They must win over remote state.
+            const pendingLocalChangeIds = pendingGuardedEventIds(
+              storage.getPendingChanges(),
+              // Include incoming siblings too: an exception removed locally
+              // no longer exists in the store, but must not be re-imported.
+              [...calendarEvents, ...parsedWithHref.map(({ event }) => event)]
+            )
+            // Also skip events whose server DELETE is in flight right now: on the
+            // happy path no pending-change tombstone is written, so without this a
+            // sync racing the delete would re-add the event.
+            for (const id of inFlightDeletes) pendingLocalChangeIds.add(id)
+            // Nor is a draft that was never sent missing because it was deleted.
+            for (const id of protectedDraftIds()) pendingLocalChangeIds.add(id)
+
             // Detect independent events illegally sharing a UID across resources.
             // Keep one deterministically; record the rest as data issues (#22).
             const { issues, skip } = detectUidCollisions(parsedWithHref)
@@ -1825,20 +1894,8 @@ export function useCalDAVInstance(): UseCalDAVReturn {
               useCalendarStore.getState().addDuplicateUidIssue(issue)
             }
 
-            // R2.7 — UIDs whose *master* VTODO is cancelled. A cancelled master
-            // takes its whole series with it, overrides included, per RFC 5545
-            // §3.8.1.11: STATUS applies to the component it appears on, and the
-            // master defines the recurrence set the overrides belong to.
-            const cancelledTaskUids = new Set<string>()
             for (const item of parsedWithHref) {
-              const e = item.event
-              if (e.type === 'task' && !e.recurrenceId && e.taskStatus === 'CANCELLED') {
-                cancelledTaskUids.add(e.uid || e.id)
-              }
-            }
-
-            for (const item of parsedWithHref) {
-              const parsedEvent = item.event
+              const parsedEvent = keepStoredOverrideId(item.event, calendarEventsById)
 
               // Skip collision "losers" so they don't overwrite the kept event.
               if (skip.has(item)) {
@@ -1848,26 +1905,6 @@ export function useCalDAVInstance(): UseCalDAVReturn {
               // Do not overwrite a local change waiting to be pushed.
               if (pendingLocalChangeIds.has(parsedEvent.id)) {
                 serverEventIds.add(parsedEvent.id)
-                continue
-              }
-
-              // Some CalDAV task clients retain deleted VTODO resources with
-              // STATUS:CANCELLED instead of issuing DELETE. Treat that as a
-              // remote deletion so the task does not remain in Calino.
-              //
-              // R2.7 — but only for a *master*. A cancelled detached override is
-              // the RFC-blessed way to cancel a single occurrence of a recurring
-              // task; dropping it here would let the master regenerate that
-              // occurrence, so the cancellation would silently undo itself on
-              // every sync. Overrides only go when their master goes.
-              if (parsedEvent.type === 'task' && parsedEvent.taskStatus === 'CANCELLED') {
-                if (!parsedEvent.recurrenceId) continue
-              }
-              if (
-                parsedEvent.type === 'task' &&
-                parsedEvent.recurrenceId &&
-                cancelledTaskUids.has(parsedEvent.uid || parsedEvent.recurrenceMasterId || '')
-              ) {
                 continue
               }
 
@@ -1980,9 +2017,7 @@ export function useCalDAVInstance(): UseCalDAVReturn {
                 }
               }
             }
-            if (!hadParseFailures && !hadComponentFailures) {
-              commitCursors(cal.id, nextToken, fresh.ctag)
-            } else {
+            if (hadParseFailures || hadComponentFailures) {
               complete = false
               // The cursors stay where they are: advancing them would retire
               // the server's only mention of a resource we could not read. A
@@ -2009,6 +2044,9 @@ export function useCalDAVInstance(): UseCalDAVReturn {
               deleteIds: pendingDeleteIds,
               categories: categoriesToAdd,
             })
+            if (!hadParseFailures && !hadComponentFailures) {
+              await commitCursors(cal.id, nextToken, fresh.ctag, recoverTasks)
+            }
           } catch (err) {
             // One calendar failing must not stop the rest from syncing: log,
             // accumulate, and let the account sync finish — the pending queue
@@ -2142,7 +2180,7 @@ export function useCalDAVInstance(): UseCalDAVReturn {
         throw new Error(`Sync finished with errors: ${syncErrors.join('; ')}`)
       }
     },
-    [conflictResolution, applyEventChanges]
+    [conflictResolution, applyEventChanges, processPendingChanges]
   )
 
   const syncAccount = useCallback(
@@ -2305,7 +2343,8 @@ export function useCalDAVInstance(): UseCalDAVReturn {
             if (storedUrls.has(cal.url)) {
               continue
             }
-            storage.saveCalendar({ ...cal, accountId })
+            // Cursor-less, so the sync below lists it in full.
+            storage.saveCalendar({ ...cal, accountId, ctag: null, syncToken: null })
             const isSettingsCal =
               cal.name === 'Calino Settings' || cal.url?.includes('calino-settings')
             if (!isSettingsCal || caldavDebugMode) {
@@ -2357,6 +2396,16 @@ export function useCalDAVInstance(): UseCalDAVReturn {
       for (let i = 0; i < decrypted.length; i++) {
         const credential = decrypted[i]
         const accountName = config.accounts[i]?.name ?? credential.username
+        const headers = credential.customHeaders ?? {}
+        const provision = resolveProvisioningProxy({
+          proxyUrl: credential.proxyUrl,
+          customHeaders: headers,
+          native: Capacitor.isNativePlatform() || isHeadless(),
+        })
+        if (provision.ignoredBecause) {
+          console.warn(`[CalDAV] ${accountName}: proxyUrl ignored (${provision.ignoredBecause})`)
+        }
+        const provisionProxy = provision.proxyUrl
 
         try {
           const accounts = storage.getAllAccounts()
@@ -2367,14 +2416,18 @@ export function useCalDAVInstance(): UseCalDAVReturn {
           )
           if (managed) {
             const current = await getCredentialById(managed.credentialId)
-            const headers = credential.customHeaders ?? {}
             const oldHeaders = current?.customHeaders ?? {}
             const headersChanged =
               Object.keys(headers).length !== Object.keys(oldHeaders).length ||
               Object.entries(headers).some(([name, value]) => oldHeaders[name] !== value)
+            // A configured proxy is authoritative when it applies. Omitting
+            // proxyUrl from the config cannot express "clear it", so an
+            // existing account keeps its proxy until the config sets another.
+            const proxyChanged = Boolean(provisionProxy) && provisionProxy !== managed.proxyUrl
             if (
               current?.password !== credential.password ||
               headersChanged ||
+              proxyChanged ||
               managed.name !== accountName
             ) {
               await updateAccount(managed.id, {
@@ -2382,7 +2435,7 @@ export function useCalDAVInstance(): UseCalDAVReturn {
                 serverUrl: managed.serverUrl,
                 username: managed.username,
                 password: credential.password,
-                proxyUrl: managed.proxyUrl,
+                proxyUrl: provisionProxy ?? managed.proxyUrl,
                 customHeaders: headers,
               })
             }
@@ -2401,7 +2454,7 @@ export function useCalDAVInstance(): UseCalDAVReturn {
             credential.username,
             credential.password,
             accountName,
-            undefined,
+            provisionProxy,
             credential.customHeaders,
             { provisioned: true }
           )
@@ -2440,6 +2493,22 @@ export function useCalDAVInstance(): UseCalDAVReturn {
       throw new Error(`Sync finished with errors: ${errors.join('; ')}`)
     }
   }, [accounts, syncAccount])
+
+  const resyncAll = useCallback(async (): Promise<void> => {
+    // A sync already in flight read the calendars (and their cursors) before
+    // the reset and commits those same cursors again when it finishes, which
+    // makes the resync a no-op: the next pass logs "skipped, ctag unchanged"
+    // and the resources it missed stay missing. Let every in-flight sync settle
+    // first, then clear the cursors and take the full-listing path. A sync that
+    // starts during the wait is picked up by the next loop.
+    while (inFlightSyncs.size > 0) {
+      await Promise.allSettled([...inFlightSyncs.values()])
+    }
+    for (const calendar of storage.getAllCalendars()) {
+      storage.updateCalendar(calendar.id, { syncToken: null, ctag: null })
+    }
+    await syncAll()
+  }, [syncAll])
 
   const createEvent = useCallback(
     async (calendarId: string, event: CalendarEvent): Promise<void> => {
@@ -2639,15 +2708,13 @@ export function useCalDAVInstance(): UseCalDAVReturn {
       }
       if (!account) throw new Error('Calendar account not found')
 
-      const credential = await getCredentialById(account.credentialId)
-      if (!credential) throw new Error('Credentials not found')
-
       const uid = master.uid || master.id
       const existingOverrides = useCalendarStore
         .getState()
         .events.filter(
           (event) =>
             event.id !== exception?.id &&
+            (!event.resourceHref || event.resourceHref === master.resourceHref) &&
             !removedExceptionIds.includes(event.id) &&
             event.calendarId === calendarId &&
             Boolean(event.recurrenceId) &&
@@ -2663,13 +2730,6 @@ export function useCalDAVInstance(): UseCalDAVReturn {
           }
         : null
 
-      const client = await createCalendarBackend(
-        account.serverUrl,
-        credential,
-        account.proxyUrl,
-        account.protocol
-      )
-      const engine = new SyncEngine(client, calendarId)
       const groupedEvents = withResourceSiblings(
         [
           masterWithSequence,
@@ -2680,18 +2740,7 @@ export function useCalDAVInstance(): UseCalDAVReturn {
         master.resourceHref,
         removedExceptionIds
       )
-      let url: string
-      let etag: string
-      try {
-        ;({ url, etag } = await engine.updateEventGroup(groupedEvents, master.etag ?? ''))
-      } catch (error) {
-        // R2.7 — Offline or a failed PUT must not silently swallow the edit.
-        // Everything here used to be written only after a successful round
-        // trip, so a dropped connection lost the change entirely with no toast
-        // and nothing queued — and completing a recurring task now routes
-        // through this function, which made that path much easier to hit.
-        // Apply the change locally, queue a replay of the master (whose update
-        // rebuilds the whole group), and let the caller see the throw.
+      const queueGroup = (): void => {
         storeUpdateEvent(master.id, { ...masterWithSequence, syncStatus: 'pending' })
         for (const eventId of removedExceptionIds) storeDeleteEvent(eventId)
         if (normalizedException) {
@@ -2703,7 +2752,36 @@ export function useCalDAVInstance(): UseCalDAVReturn {
           calendarId,
           data: JSON.stringify(masterWithSequence),
         })
-        setSyncState((prev) => ({ ...prev, pendingChanges: prev.pendingChanges + 1 }))
+        setSyncState((prev) => ({ ...prev, pendingChanges: storage.getPendingChanges().length }))
+      }
+      if (hasQueuedWrite(calendarId, master.id)) {
+        queueGroup()
+        await processPendingChanges()
+        return
+      }
+      let url: string
+      let etag: string
+      try {
+        const credential = await getCredentialById(account.credentialId)
+        if (!credential) throw new Error('Credentials not found')
+
+        const client = await createCalendarBackend(
+          account.serverUrl,
+          credential,
+          account.proxyUrl,
+          account.protocol
+        )
+        const engine = new SyncEngine(client, calendarId)
+        ;({ url, etag } = await engine.updateEventGroup(groupedEvents, master.etag ?? ''))
+      } catch (error) {
+        // R2.7 — Offline or a failed PUT must not silently swallow the edit.
+        // Everything here used to be written only after a successful round
+        // trip, so a dropped connection lost the change entirely with no toast
+        // and nothing queued — and completing a recurring task now routes
+        // through this function, which made that path much easier to hit.
+        // Apply the change locally, queue a replay of the master (whose update
+        // rebuilds the whole group), and let the caller see the throw.
+        queueGroup()
         showToast(i18n.t('errors:sync.genericSyncRetry'))
         throw error
       }
@@ -2728,9 +2806,8 @@ export function useCalDAVInstance(): UseCalDAVReturn {
       }
       storage.updateAccountLastSync(account.id)
     },
-    [storeAddEvent, storeDeleteEvent, storeUpdateEvent]
+    [storeAddEvent, storeDeleteEvent, storeUpdateEvent, processPendingChanges]
   )
-
 
   const saveRollingTaskCompletionFn = useCallback(
     (calendarId: string, plan: RollingWritePlan): Promise<void> => {
@@ -2767,7 +2844,8 @@ export function useCalDAVInstance(): UseCalDAVReturn {
       storeUpdateEvent(plan.master.id, { ...masterWithSequence, syncStatus: 'pending' })
       for (const eventId of plan.removedOverrideIds) storeDeleteEvent(eventId)
       if (copy) storeAddEvent({ ...copy, syncStatus: 'pending' })
-      for (const converted of convertedOverrides) storeAddEvent({ ...converted, syncStatus: 'pending' })
+      for (const converted of convertedOverrides)
+        storeAddEvent({ ...converted, syncStatus: 'pending' })
 
       return enqueueRollingWrite(`${calendarId}|${plan.master.id}`, async () => {
         const credential = await getCredentialById(account.credentialId)
@@ -2871,7 +2949,6 @@ export function useCalDAVInstance(): UseCalDAVReturn {
     [storeAddEvent, storeDeleteEvent, storeUpdateEvent]
   )
 
-
   const updateEventFn = useCallback(
     async (calendarId: string, event: CalendarEvent): Promise<void> => {
       if (caldavDebugMode) {
@@ -2918,6 +2995,18 @@ export function useCalDAVInstance(): UseCalDAVReturn {
         // nothing to sync. Skip silently instead of surfacing a sync error.
         if (allAccounts.length === 0) return
         showToast(i18n.t('errors:sync.eventSyncRetry'))
+        return
+      }
+
+      if (hasQueuedWrite(calendarId, event.id)) {
+        storage.addPendingChange({
+          type: 'update',
+          eventId: event.id,
+          calendarId,
+          data: JSON.stringify(event),
+        })
+        storeUpdateEvent(event.id, { syncStatus: 'pending' })
+        await processPendingChanges()
         return
       }
 
@@ -2993,6 +3082,8 @@ export function useCalDAVInstance(): UseCalDAVReturn {
                 // either side — otherwise the series loses its exceptions.
                 (candidate.calendarId === calendarId ||
                   (isMove && candidate.calendarId === sourceCalendar?.id)) &&
+                (!candidate.resourceHref ||
+                  candidate.resourceHref === eventWithSequence.resourceHref) &&
                 Boolean(candidate.recurrenceId) &&
                 (candidate.uid === uid || candidate.recurrenceMasterId === eventWithSequence.id)
             )
@@ -3138,7 +3229,7 @@ export function useCalDAVInstance(): UseCalDAVReturn {
         throw error
       }
     },
-    [caldavDebugMode, storeUpdateEvent, saveRecurrenceOverrideFn]
+    [caldavDebugMode, storeUpdateEvent, saveRecurrenceOverrideFn, processPendingChanges]
   )
 
   const deleteEventFn = useCallback(
@@ -3187,6 +3278,17 @@ export function useCalDAVInstance(): UseCalDAVReturn {
         if (eventData) {
           storeUpdateEvent(eventId, { syncStatus: 'failed' })
         }
+        return
+      }
+
+      if (hasQueuedWrite(calendarId, eventId)) {
+        storage.addPendingChange({
+          type: 'delete',
+          eventId,
+          calendarId,
+          data: JSON.stringify(effectiveData),
+        })
+        await processPendingChanges()
         return
       }
 
@@ -3256,7 +3358,13 @@ export function useCalDAVInstance(): UseCalDAVReturn {
         inFlightDeletes.delete(eventId)
       }
     },
-    [caldavDebugMode, storeDeleteEvent, storeAddEvent, saveRecurrenceOverrideFn]
+    [
+      caldavDebugMode,
+      storeDeleteEvent,
+      storeAddEvent,
+      saveRecurrenceOverrideFn,
+      processPendingChanges,
+    ]
   )
 
   // Delete a specific CalDAV resource by its raw href rather than by local
@@ -3300,11 +3408,6 @@ export function useCalDAVInstance(): UseCalDAVReturn {
 
     const failedEvents = useCalendarStore.getState().events.filter((e) => e.syncStatus === 'failed')
 
-    if (failedEvents.length === 0) {
-      console.log('[CalDAV] No failed events to retry')
-      return { succeeded: 0, failed: 0 }
-    }
-
     console.log(`[CalDAV] Retrying ${failedEvents.length} failed events...`)
 
     let succeeded = 0
@@ -3316,6 +3419,7 @@ export function useCalDAVInstance(): UseCalDAVReturn {
       const existingChange = pendingChanges.find((c) => c.eventId === event.id)
 
       if (existingChange) {
+        if (existingChange.conflict) continue
         // A pending change already exists; rely on processPendingChanges
         // to retry it, but mark the event as pending in the meantime
         storeUpdateEvent(event.id, { syncStatus: 'pending' })
@@ -3370,17 +3474,14 @@ export function useCalDAVInstance(): UseCalDAVReturn {
       }
     }
 
-    // Also process any pending changes that accumulated
-    await processPendingChanges()
-
+    // Queue-only deletes need replay even if no failed event remains visible.
+    const replay = await processPendingChanges()
     const remaining = storage.getPendingChanges()
     setSyncState((prev) => ({ ...prev, pendingChanges: remaining.length }))
-
-    console.log(
-      `[CalDAV] RetryAll: ${succeeded} succeeded, ${failed} failed, ${remaining.length} pending remaining`
-    )
-
-    return { succeeded, failed }
+    return {
+      succeeded: succeeded + (replay?.succeeded ?? 0),
+      failed: Math.max(remaining.length, replay?.failed ?? failed),
+    }
   }, [caldavDebugMode, storeUpdateEvent, processPendingChanges])
 
   // Calendar management methods
@@ -3406,6 +3507,10 @@ export function useCalDAVInstance(): UseCalDAVReturn {
 
       // Set the correct accountId before saving
       newCalendar.accountId = accountId
+
+      // A color chosen at creation is local intent. A server that does not store
+      // calendar-color will report the default, which must not replace it.
+      if (options.color !== undefined) newCalendar.serverColor = DEFAULT_CALENDAR_COLOR
 
       // Save to local storage
       storage.saveCalendar(newCalendar)
@@ -3449,16 +3554,31 @@ export function useCalDAVInstance(): UseCalDAVReturn {
         account.proxyUrl,
         account.protocol
       )
+
+      // Save a chosen color before the network, so a server that rejects
+      // calendar-color cannot lose it. `serverColor` remembers what the server
+      // holds; the caller still gets the error and can surface it.
+      if (options.color !== undefined) {
+        const colorUpdate = { color: options.color }
+        storage.updateCalendar(calendarId, {
+          ...colorUpdate,
+          serverColor: calendar.serverColor ?? calendar.color,
+        })
+        storeUpdateCalendar(calendarId, colorUpdate)
+        setCalendars(storage.getAllCalendars())
+      }
+
       await client.updateCalendar(calendar.url, options)
 
-      // Update local storage
+      // Server-owned fields land only after the server accepted them.
       const updates: Partial<CalDAVCalendar> = {}
       if (options.name !== undefined) updates.name = options.name
       if (options.color !== undefined) updates.color = options.color
-      storage.updateCalendar(calendarId, updates)
-      storeUpdateCalendar(calendarId, updates)
-
-      setCalendars(storage.getAllCalendars())
+      if (Object.keys(updates).length > 0) {
+        storage.updateCalendar(calendarId, updates)
+        storeUpdateCalendar(calendarId, updates)
+        setCalendars(storage.getAllCalendars())
+      }
     },
     [storeUpdateCalendar]
   )
@@ -3494,6 +3614,7 @@ export function useCalDAVInstance(): UseCalDAVReturn {
       await client.deleteCalendar(calendar.url)
 
       // Remove from local storage
+      storage.discardCalendarChanges(new Set([calendarId]))
       storage.deleteCalendar(calendarId)
       storeDeleteCalendar(calendarId)
 
@@ -3555,6 +3676,7 @@ export function useCalDAVInstance(): UseCalDAVReturn {
     testAccount,
     syncAccount,
     syncAll,
+    resyncAll,
     createEvent: trackedCreateEvent,
     createEventGroup: trackedCreateEventGroup,
     updateEvent: trackedUpdateEvent,
