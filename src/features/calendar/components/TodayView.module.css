@@ -989,9 +989,6 @@
   .page .task {
     gap: 7px;
   }
-  .task small {
-    white-space: normal !important;
-  }
   .copy button {
     font-size: 12.5px;
   }

@@ -86,7 +86,7 @@ async function seed(page: Page, withBirthday = false, itinerary: string[] = []) 
         task('Book train tickets', day),
         task('Pick up the library books', '2026-12-08'),
         task('Pay invoice', '2026-12-09'),
-        task('Call the plumber', '2026-12-11'),
+        task('Call the plumber to schedule a visit and confirm the estimate', '2026-12-11'),
         task('Send the receipt', '2026-12-12'),
         task('Return parcel', '2026-12-13'),
         task('Prepare workshop', '2026-12-16'),
@@ -202,6 +202,28 @@ for (const surface of ['today', 'sidebar', 'tasks', 'month'] as const) {
     await expect.poll(() => origin.evaluate((el) => el.isConnected)).toBe(false)
   })
 }
+
+test('mobile Today keeps overdue dates on one line and aligned beside long titles', async ({ page }) => {
+  await seed(page)
+  await page.setViewportSize({ width: 393, height: 852 })
+  await page.goto('/today')
+  const dates = page.locator(view).locator('[data-group="overdue"]').getByText(/^Dec \d+$/)
+  await expect(dates).toHaveCount(3)
+  for (const width of [393, 320]) {
+    await page.setViewportSize({ width, height: 852 })
+    const boxes = await dates.evaluateAll((dates) =>
+      dates.map((date) => {
+        const range = document.createRange()
+        range.selectNodeContents(date)
+        return { lines: range.getClientRects().length, right: range.getBoundingClientRect().right }
+      })
+    )
+    for (const box of boxes) {
+      expect(box.lines).toBe(1)
+      expect(box.right).toBeCloseTo(boxes[0].right, 0)
+    }
+  }
+})
 
 test('tasks can be completed or scheduled without changing their due dates', async ({ page }) => {
   await seed(page)
