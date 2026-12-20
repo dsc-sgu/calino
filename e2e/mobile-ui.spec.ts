@@ -1,11 +1,44 @@
 import { test, expect } from '@playwright/test'
-import { clearState } from './fixtures/localstorage'
+import { clearState, seedAccount, STORAGE_KEYS } from './fixtures/localstorage'
 
 test.describe('mobile UI surfaces', () => {
   test.use({
     viewport: { width: 390, height: 844 },
     hasTouch: true,
     isMobile: true,
+  })
+
+  test('keeps the sync dot round and all account actions inside the card', async ({
+    page,
+    baseURL,
+  }) => {
+    await clearState(page)
+    await seedAccount(page, {
+      name: 'Calendar',
+      serverUrl: `${baseURL}/mock-caldav/dav/`,
+      username: 'user',
+      password: 'test',
+    })
+    await page.addInitScript((key) => {
+      const accounts = JSON.parse(localStorage.getItem(key)!)
+      accounts[0].lastSyncAt = '2026-12-20T09:00:00Z'
+      localStorage.setItem(key, JSON.stringify(accounts))
+    }, STORAGE_KEYS.accounts)
+    await page.goto('/settings?tab=caldav')
+    const row = page.locator('[data-component="account-row"]')
+    const status = row.getByText(/^Synced ·/)
+    await expect(status).toBeVisible()
+    await expect(row.getByRole('button')).toHaveCount(4)
+    for (const width of [393, 320]) {
+      await page.setViewportSize({ width, height: 852 })
+      const dot = await status.locator(':scope > div').boundingBox()
+      expect(dot!.width).toBe(dot!.height)
+      expect(await row.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+      for (const action of await row.getByRole('button').all()) {
+        await action.scrollIntoViewIfNeeded()
+        await expect(action).toBeInViewport({ ratio: 1 })
+      }
+    }
   })
 
   test('stacks the cookie notice above the floating navigation', async ({ page }) => {

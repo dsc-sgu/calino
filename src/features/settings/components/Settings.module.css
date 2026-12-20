@@ -1460,6 +1460,7 @@
 /* ── Sync / Connected Accounts ──────────────────────────────────────────── */
 .accountRow {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 14px;
   padding: 14px 20px;
@@ -1481,7 +1482,9 @@
 }
 
 .accountInfo {
-  flex: 1 1 auto;
+  flex: 1 1 10rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .accountName {
@@ -1500,6 +1503,7 @@
 }
 
 .statusDot {
+  flex-shrink: 0;
   width: 7px;
   height: 7px;
   border-radius: 50%;
@@ -1537,6 +1541,8 @@
 
 .accountActions {
   display: flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
