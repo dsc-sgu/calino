@@ -10,6 +10,50 @@ All notable changes to Calino will be documented in this file.
 - Wait for an existing Web Push subscription to be confirmed before showing local reminders for that account. Other accounts keep their local reminders, and a failed confirmation restores local delivery.
 - Limit subscription HTTP requests to 15 seconds so an unresponsive server does not indefinitely delay local reminders.
 
+## [0.46.0] - 2026-12-24
+
+### Added
+
+- **Choose what to sync.** Pick individual calendars and address books when adding or editing a server. Unchecking one removes only the local copy.
+
+- **Desktop shortcuts and a mini calendar.** Calino Desktop can bind one shortcut to show or hide the window and another to a small popup with the month, the next seven days and quick add. No keys are assigned by default.
+
+- More date formats, including `DD.MM.YYYY`.
+
+- Korean (한국어) translation.
+
+### Changed
+
+- The event preview shows dates in your chosen date format.
+
+- Journal entries are marked with their calendar's color, and the journal remembers whether you chose Month or All.
+
+- Settings text says “device” rather than “browser”, so it also fits the desktop and Android apps.
+
+- New tasks default to a due time of 09:00, or the hour you right-clicked in the day or week view, and that time is when they alert. Tasks added to the week as a whole, and all-day photo imports, stay date-only.
+
+### Fixed
+
+- The quick settings toggles keep their shape when a translation is long.
+
+- The time picker opens with the current time in view.
+
+- Moving an event between Fastmail calendars no longer fails when Fastmail reports the event's ID as already in use.
+
+- Chinese and Korean recurrence descriptions use singular wording for an interval of one.
+
+- The German "view all" link has its arrow back, and the ICS import titles are fully translated.
+
+- Birthdays and anniversaries can be entered without a year, or with only a month. Calino no longer fills in the current year, which showed an age of 0.
+
+- Month-only dates written by other apps are no longer dropped when you save a contact.
+
+- Birthdays saved on an iPhone without a year no longer show as born in 1604.
+
+- Dragging a task in the calendar now moves its due date too, so servers such as Nextcloud no longer reject the change. A task with a separate start date keeps the gap between start and due.
+
+- **Tasks created in Calino notify on Android.** The due-time alarm used a form that Android CalDAV clients ignore on a task with no start time, and repeating tasks had none. Open tasks with a due time now get one that follows the due date, and older Calino alarms are rewritten on the next save. Date-only tasks still get no alarm, so nothing fires at midnight.
+
 ## [0.45.0] - 2026-12-19
 
 ### Meet Today

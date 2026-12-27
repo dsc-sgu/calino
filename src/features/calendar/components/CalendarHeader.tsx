@@ -10,7 +10,7 @@ import { getAllAccounts } from '@/features/caldav/sync/accountStorage'
 import { useOnlineStatus } from '@/hooks/useOnlineStatus'
 import { showToast } from '@/lib/toast'
 import { formatDateLong, formatDisplayDate, formatMonthYear } from '@/lib/datetime'
-import { yearComesFirst, dayRangeEndPattern } from '@/lib/datePatterns'
+import { yearComesFirst, formatYearHeading, dayRangeEndPattern } from '@/lib/datePatterns'
 import { useCalendarStore } from '@/store/calendarStore'
 import { useSettingsStore } from '@/store/settingsStore'
 import { QuickSettingsPanel } from './QuickSettingsPanel'
@@ -382,7 +382,7 @@ export function CalendarHeader({
         // visually; the year also carries its own unit there.
         return {
           month: formatDisplayDate(date, 'MMMM'),
-          year: yearComesFirst() ? `${year}年` : year,
+          year: formatYearHeading(year),
         }
       case 'year':
         return year

@@ -228,3 +228,38 @@ describe('useCardDAV — an incomplete multiget must not advance the token', () 
     expect(urls()).toEqual([`${BOOK_URL}a.vcf`, `${BOOK_URL}b.vcf`, `${BOOK_URL}new.vcf`])
   })
 })
+
+it('does not fetch contacts from an excluded address book', async () => {
+  seedStore([])
+  ;(accountStorage.getAccountById as ReturnType<typeof vi.fn>).mockReturnValue({
+    id: ACCOUNT_ID,
+    serverUrl: 'https://dav.example/',
+    credentialId: 'cred-1',
+    collections: { books: [] },
+  })
+  await runSync()
+  expect(fetchAddressBooks).toHaveBeenCalled()
+  expect(fetchContacts).not.toHaveBeenCalled()
+  expect(syncCollection).not.toHaveBeenCalled()
+  expect(fetchContactsByUrls).not.toHaveBeenCalled()
+})
+
+it('fully downloads a re-enabled address book without its old sync token', async () => {
+  seedStore([makeContact('old')])
+  useContactStore.getState().deleteAddressBook(BOOK_URL)
+  expect(urls()).toEqual([])
+  vi.mocked(accountStorage.getAccountById).mockReturnValue({
+    ...accountStorage.getAccountById(ACCOUNT_ID)!,
+    collections: { books: [BOOK_URL] },
+  })
+  syncCollection.mockResolvedValue({
+    tokenInvalidated: false,
+    newSyncToken: 'fresh',
+    changes: [{ url: '/book-a/new.vcf', etag: 'etag-new', status: 'added' }],
+  })
+  fetchContactsByUrls.mockResolvedValue([makeContact('new')])
+  await runSync()
+  expect(syncCollection).toHaveBeenCalledWith(expect.objectContaining({ url: BOOK_URL }), null)
+  expect(useContactStore.getState().addressBooks[0].syncToken).toBe('fresh')
+  expect(urls()).toEqual([`${BOOK_URL}new.vcf`])
+})

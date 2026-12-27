@@ -76,6 +76,34 @@ On NVIDIA GPUs, if the window stays blank, start it with
 - Web, email and phone links open in your default browser, mail or phone app.
   Other kinds of link, including app links such as `obsidian://`, do nothing.
 
+### Shortcuts and command-line actions
+
+Under **Settings → General → Desktop shortcuts**, Windows and Linux X11 users
+can record shortcuts directly. No keys are assigned by default. On Wayland,
+**Configure** requests the system GlobalShortcuts portal. The desktop decides
+which keys can be used. Calino restores an enabled session on launch; **Disable**
+closes it without removing the desktop’s saved assignments. Portal v2 supports
+reopening the configuration UI; on v1, edit existing assignments in your desktop
+settings. No portal is needed for the tray menu or these commands:
+
+```sh
+Calino --toggle  # show/focus the full window, or hide it if already focused
+Calino --mini    # toggle the mini calendar popup
+```
+
+Both start Calino if needed. Subsequent invocations go to the running instance.
+On Linux, use the case-sensitive installed executable name `Calino` or replace it
+with the absolute path to the AppImage. You can bind these commands in Plasma
+System Settings → Keyboard → Shortcuts, or use your compositor's command bindings
+(e.g. `bind = SUPER, C, exec, Calino --mini` in Hyprland). Use one binding method
+per key combination. Focus and window placement remain compositor-controlled.
+
+On Wayland, bottom-right placement uses the optional `libgtk-layer-shell.so.0`
+library and compositor support for layer-shell. Without either, the mini calendar
+uses a borderless window and the compositor may choose its position. The AppImage
+includes the library; DEB and RPM packages request it from the package manager. This is
+independent of GlobalShortcuts portal support.
+
 ### Where your data lives
 
 Accounts, settings and cached calendars are stored by the webview under the
@@ -101,7 +129,7 @@ installed copy.
   ```
 - **Linux (Debian/Ubuntu):**
   ```sh
-  sudo apt install libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf build-essential
+  sudo apt install libwebkit2gtk-4.1-dev libgtk-layer-shell-dev libayatana-appindicator3-dev librsvg2-dev patchelf build-essential
   ```
 
 ### Run and build

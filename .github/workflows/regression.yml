@@ -25,6 +25,8 @@ jobs:
           node-version: '24'
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Check translation catalogs
+        run: pnpm test:focus src/locales/__tests__/catalogs.test.ts --zones
       - name: Test persistence, iCalendar mapping and sync policy
         run: >-
           pnpm test:focus
