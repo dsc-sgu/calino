@@ -534,6 +534,20 @@
       "desc": "일정이 곧 시작될 때 알림음을 재생해요.",
       "ariaLabel": "소리 알림"
     },
+    "server": "서버 알림",
+    "serverPush": {
+      "desc": "Calino가 닫혀 있어도 서버에서 알림을 보내요.",
+      "descOn": "이 브라우저에서 켜져 있어요.",
+      "descInstallFirst": "Calino를 홈 화면에 추가한 다음 홈 화면에서 앱을 열고 이 설정을 켜 주세요.",
+      "turnOn": "켜기",
+      "sendTest": "테스트 알림 보내기",
+      "enabled": "서버 알림을 켰어요. 곧 테스트 알림이 도착해요.",
+      "failed": "서버 알림을 켜지 못했어요: {{error}}",
+      "testSent": "테스트 알림을 보냈어요.",
+      "testFailed": "테스트 알림을 보내지 못했어요: {{error}}",
+      "offer": "Calino가 닫혀 있어도 {{name}}에서 알림을 받을까요?",
+      "notNow": "나중에"
+    },
     "deviceCalendar": "기기 캘린더",
     "calendarMirror": {
       "label": "Android 캘린더에 동기화 (베타)",
