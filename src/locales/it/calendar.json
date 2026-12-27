@@ -22,6 +22,25 @@
     "mini": "Mini calendar",
     "unset": "Not assigned",
     "conflict": "Shortcut unavailable",
+    "miniPosition": "Posizione del mini calendario",
+    "miniPositionHint": "L’angolo dello schermo in cui si apre.",
+    "miniPositionFailed": "Impossibile salvare la posizione.",
+    "corners": {
+      "bottom-right": "In basso a destra",
+      "bottom-left": "In basso a sinistra",
+      "top-right": "In alto a destra",
+      "top-left": "In alto a sinistra"
+    },
+    "editor": {
+      "back": "Indietro",
+      "editEvent": "Modifica evento",
+      "editTask": "Modifica attività",
+      "applyTo": "Applica a",
+      "saved": "«{{title}}» salvato",
+      "deleted": "«{{title}}» eliminato",
+      "unsynced": "Salvato qui. Verrà inviato al server più tardi.",
+      "gone": "Questa voce non esiste più."
+    },
     "open": "Open full calendar"
   },
   "today": {
