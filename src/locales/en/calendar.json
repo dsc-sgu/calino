@@ -22,6 +22,25 @@
     "mini": "Mini calendar",
     "unset": "Not assigned",
     "conflict": "Shortcut unavailable",
+    "miniPosition": "Mini calendar position",
+    "miniPositionHint": "The screen corner it opens in.",
+    "miniPositionFailed": "Couldn’t save the position.",
+    "corners": {
+      "bottom-right": "Bottom right",
+      "bottom-left": "Bottom left",
+      "top-right": "Top right",
+      "top-left": "Top left"
+    },
+    "editor": {
+      "back": "Back",
+      "editEvent": "Edit event",
+      "editTask": "Edit task",
+      "applyTo": "Apply to",
+      "saved": "Saved “{{title}}”",
+      "deleted": "Deleted “{{title}}”",
+      "unsynced": "Saved here. It will be sent to the server later.",
+      "gone": "That entry no longer exists."
+    },
     "open": "Open full calendar"
   },
   "today": {

@@ -9,6 +9,7 @@ const CACHE_NAME = `${cachePrefix}${BUILD_ID}`
 const immutableUrls = new Set(
   BUILD_ASSETS.filter((path) => path.startsWith('assets/')).map((path) => new URL(path, scope).href)
 )
+
 const STATIC_ASSETS = [
   'manifest.json',
   'apple-touch-icon.png',

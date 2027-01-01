@@ -1,4 +1,23 @@
 {
+  "desktop": {
+    "startup": "Opstart",
+    "login": "Start Calino, når jeg logger ind",
+    "loginHint": "Gælder kun på denne enhed.",
+    "tray": "Start i meddelelsesområdet",
+    "trayHint": "Åbn Calino fra meddelelsesområdet, eller start Calino igen for at vise vinduet.",
+    "blocked": "Windows har deaktiveret denne indstilling. Aktivér Calino under Startapps.",
+    "stale": "Opstartsposten peger på en anden placering. Slå opstart til for at bruge denne kopi af Calino.",
+    "failed": "Kunne ikke anvende indstillingen. Prøv igen.",
+    "effects": "Vindueseffekter",
+    "main": "Hovedvindue",
+    "mainHint": "Anvend effekten på toppen og sidepanelet. Kalendergitteret forbliver uigennemsigtigt.",
+    "mini": "Minikalender",
+    "miniHint": "Anvend effekten på pop op-vinduet. Redigeringsvinduet forbliver uigennemsigtigt.",
+    "solid": "Uigennemsigtig",
+    "mica": "Mica",
+    "blur": "Sløret baggrund",
+    "disabled": "Systemet har deaktiveret vindueseffekter."
+  },
   "nav": {
     "title": "Indstillinger",
     "general": "Generelt",
@@ -161,11 +180,13 @@
     "overdueTaskBadge": {
       "label": "Mærke for forfaldne opgaver",
       "desc": "Vis et mærke på appikonet for forfaldne opgaver"
-    },
-    "rollingTaskCompletion": {
-      "label": "Rullende fuldførelse til mobilsynkronisering",
-      "desc": "Flyt en gentagen opgave til næste dato og gem hver fuldført gentagelse som sin egen opgave. Kræves for tovejssynkronisering med DAVx⁵/OpenTasks, Tasks.org og Apple Reminders."
     }
+  },
+  "rollingTaskCompletion": {
+    "label": "Rullende fuldførelse til mobilsynkronisering",
+    "desc": "Flyt en gentagen opgave til næste dato og gem hver fuldført gentagelse som sin egen opgave. Kræves for tovejssynkronisering med DAVx⁵/OpenTasks, Tasks.org og Apple Reminders.",
+    "learnMore": "Læs mere",
+    "location": "Højreklik på en tilsluttet kalender i sidepanelet, og vælg {{settings}}."
   },
   "calendar": {
     "title": "Kalender",
@@ -202,6 +223,7 @@
     },
     "showWeekNumbersInSidebar": {
       "label": "Vis ugenumre i sidepanelet",
+      "desktopLabel": "Vis ugenumre i sidepanelet og minikalenderen",
       "desc": "Vis ISO-ugenumre ved siden af hver række i minikalenderen",
       "ariaLabel": "Vis ugenumre i sidepanelet"
     },
@@ -834,6 +856,7 @@
       "body": "Hvis du har spørgsmål om denne privatlivspolitik, bedes du kontakte:"
     }
   },
+  "plaintextConfigWarning": "Denne server bruger loginoplysninger i klartekst. Alle, der kan hente konfigurationen, kan læse adgangskoder og private feedadresser i den.",
   "hostedConfigSignIn": {
     "title": "Opret forbindelse til den hostede konfiguration",
     "description": "Log ind for at hente denne instans’ delte konfiguration.",
@@ -908,7 +931,20 @@
       "title": "Calino-opsætning",
       "subtitle": "Opret en konfigurationsfil til din selvhostede Calino-instans.",
       "stepAccounts": "Konti",
-      "stepPassword": "Adgangskode",
+      "stepProtection": "Beskyttelse",
+      "advanced": "Avanceret",
+      "plaintext": "Loginoplysninger i klartekst",
+      "plaintextWarning": "Alle, der kan læse filen, kan bruge dens adgangskoder, godkendelsesheadere og private kalenderadresser.",
+      "plaintextUse": "Brug en separat konto med læseadgang til en ubemandet skærm. Denne mulighed kræver et Docker-image, der understøtter loginoplysninger i klartekst.",
+      "plaintextConsent": "Jeg vil gemme alle loginoplysninger uden kryptering.",
+      "plaintextInvalid": "Gå tilbage til Konti. Kontrollér navne, adresser og loginoplysninger.",
+      "plaintextDownload": "Hent JSON i klartekst",
+      "plaintextRestrict": "Download er som standard deaktiveret. Følg installationsvejledningen for kun at give skærmen adgang til filen.",
+      "plaintextMount": "Montér mappen med <code>calino.config.json</code> som skrivebeskyttet på <code>/calino</code>.",
+      "plaintextFlag": "Angiv <code>CALINO_ALLOW_PLAINTEXT_CREDENTIALS=true</code> i containerens miljø.",
+      "plaintextRestart": "Opret containeren igen.",
+      "displayPath": "Åbn <code>{{path}}</code> på din Calino-server for at vise kalenderen på et dashboard.",
+      "displayGuide": "Vejledning til installation og dashboard",
       "stepDownload": "Download",
       "remove": "Fjern {{name}}",
       "displayName": "Visningsnavn",

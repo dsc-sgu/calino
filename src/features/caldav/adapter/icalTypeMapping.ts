@@ -11,8 +11,8 @@ import type {
   TaskPriority,
 } from '@/types'
 import { addDays } from 'date-fns'
-import { formatInTimeZone } from 'date-fns-tz'
-import { toEventInstant } from '@/lib/datetime'
+import { formatInTimeZone, getTimezoneOffset } from 'date-fns-tz'
+import { eventZone, toEventInstant, toZoneWallClock } from '@/lib/datetime'
 import { buildRRuleString, normaliseAllDayUntil } from '@/lib/recurrence'
 import { homeDayKey } from '@/lib/homeTimezone'
 import { normalizeTzid } from '@/lib/timezoneRegistry'
@@ -567,12 +567,11 @@ function createIcalDateTime(isoString: string, tzid?: string): ICAL.Time {
     // naive string are stripped so .000 cannot fall through to the UTC branch.
     if (/Z$/i.test(isoString) || /[+-]\d{2}:?\d{2}$/.test(isoString)) {
       try {
-        const converted = formatInTimeZone(new Date(isoString), normalizeTzid(tzid), "yyyy-MM-dd'T'HH:mm:ss")
-        // date-fns-tz v3 returns 'Invalid Date' for an unknown zone rather
-        // than throwing - keep the wall clock only when it is a real time.
+        const converted = formatInTimeZone(new Date(isoString), eventZone(tzid), "yyyy-MM-dd'T'HH:mm:ss")
+        // Keep the wall clock only when it is a real time.
         if (!converted.includes('Invalid')) wall = converted
       } catch {
-        // Unknown zone - fall back to stripping the zone marker.
+        // Invalid date - fall back to stripping the zone marker.
       }
       if (wall === isoString) {
         wall = isoString.replace(/Z$/i, '').replace(/[+-]\d{2}:?\d{2}$/, '')
@@ -691,6 +690,31 @@ function icalTimeToISO(icalTime: ICAL.Time, prop?: ICAL.Property): IcalTimeToISO
   return { iso: jsDate.toISOString() }
 }
 
+function isNamedZone(tzid: string): boolean {
+  return !Number.isNaN(getTimezoneOffset(normalizeTzid(tzid)))
+}
+
+/**
+ * Restate a DTEND that names another zone than DTSTART as a wall clock in the
+ * zone of DTSTART. A flight lands in a different zone than it leaves from, but
+ * an event here has one `timezone` and both of its times are read in it.
+ *
+ * Named zones are converted the way the rest of the app reads them. A TZID that
+ * only the file defines, like the `GMT-0400` Apple Calendar writes, is converted
+ * with its VTIMEZONE; without one the wall clock stays as it was read.
+ */
+function endInStartZone(
+  dtend: ICAL.Time,
+  end: Required<IcalTimeToISOResult>,
+  dtstart: ICAL.Time,
+  startTzid: string
+): string {
+  if (isNamedZone(end.tzid) && isNamedZone(startTzid)) {
+    return toZoneWallClock(toEventInstant(end.iso, end.tzid).toISOString(), startTzid)
+  }
+  return dtend.convertToZone(dtstart.zone).toString().replace(/Z$/, '')
+}
+
 /**
  * Read one UTC audit stamp (CREATED / LAST-MODIFIED) off a component.
  * Returns undefined when the property is absent or unparseable — callers
@@ -770,11 +794,14 @@ export function icalEventToCalendarEvent(
       )
     } else {
       const dtendProp = vevent.getFirstProperty('dtend')
-      const endResult = icalTimeToISO(dtend, dtendProp ?? undefined)
-      end = endResult.iso
-      // DTEND's TZID should match DTSTART's; only set if DTSTART
-      // didn't have one (defensive).
-      if (endResult.tzid && !timezone) timezone = endResult.tzid
+      const { iso, tzid } = icalTimeToISO(dtend, dtendProp ?? undefined)
+      end = iso
+      if (tzid && !timezone) {
+        // DTSTART has no TZID of its own, so the event takes DTEND's.
+        timezone = tzid
+      } else if (tzid && timezone && tzid !== timezone) {
+        end = endInStartZone(dtend, { iso, tzid }, dtstart, timezone)
+      }
     }
   }
 
@@ -1217,7 +1244,8 @@ function readRRule(comp: ICAL.Component): {
 } {
   const rruleProp = comp.getFirstProperty('rrule')
   if (!rruleProp) return { rruleString: undefined, recurrence: undefined }
-  const rruleString = rruleProp.toICALString().substring(6)
+  // Evolution puts a parameter before the rule: `RRULE;X-EVOLUTION-ENDDATE=…:FREQ=…`.
+  const rruleString = rruleProp.toICALString().replace(/^RRULE[^:]*:/, '')
   return { rruleString, recurrence: parseRRule(rruleString) }
 }
 

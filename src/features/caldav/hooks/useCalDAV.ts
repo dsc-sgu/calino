@@ -1,9 +1,12 @@
+import { useProvisioning } from '@/hooks/useProvisioning'
 import {
   contactSyncs,
   selectedCollections,
   type CollectionSelection,
 } from '../sync/collectionSelection'
 import { useContactStore } from '@/store/contactStore'
+import { isWriter, trackTabWork, beginTabWork } from '@/lib/tabSession'
+import { useTabWriter } from '@/hooks/useTabWriter'
 import { useState, useCallback, useContext, useEffect, useMemo } from 'react'
 import { Capacitor } from '@capacitor/core'
 import { addDays } from 'date-fns'
@@ -90,6 +93,7 @@ import {
   selectUpdateCalendar,
   selectCalendars,
   selectApplyEventChanges,
+  withAutoCategories,
 } from '@/store/calendarStore'
 
 const selectCalDavDebugMode = (state: { caldavDebugMode: boolean }) => state.caldavDebugMode
@@ -450,7 +454,10 @@ function tracked<A extends unknown[], R>(
   label: string,
   fn: (...args: A) => Promise<R>
 ): (...args: A) => Promise<R> {
-  return (...args: A) => (isProgressOwned() ? fn(...args) : withProgress(label, () => fn(...args)))
+  return (...args: A) => {
+    if (!isWriter()) return Promise.reject(new Error('Editing is active in another tab'))
+    return isProgressOwned() ? fn(...args) : withProgress(label, () => fn(...args))
+  }
 }
 
 export interface AddAccountOptions extends ConnectionOptions {
@@ -463,6 +470,8 @@ export interface UseCalDAVReturn {
   accounts: CalDAVAccount[]
   calendars: CalDAVCalendar[]
   syncState: SyncState
+  provisioningFailed: boolean
+  retryProvisioning: () => Promise<void>
   addAccount: (
     serverUrl: string,
     username: string,
@@ -530,6 +539,7 @@ export function useCalDAV(): UseCalDAVReturn {
  * everything else goes through `useCalDAV`.
  */
 export function useCalDAVInstance(): UseCalDAVReturn {
+  const writer = useTabWriter()
   const [accounts, setAccounts] = useState<CalDAVAccount[]>([])
   const [calendars, setCalendars] = useState<CalDAVCalendar[]>([])
   const [syncState, setSyncState] = useState<SyncState>({
@@ -554,7 +564,8 @@ export function useCalDAVInstance(): UseCalDAVReturn {
   // Bug 23 fix: prevent concurrent execution of processPendingChanges
   // Process any pending changes that failed in previous sessions
   const processPendingChanges = useCallback(async () => {
-    if (isProcessingRef.current) return
+    if (!isWriter() || isProcessingRef.current) return
+    const finish = beginTabWork()
     isProcessingRef.current = true
 
     try {
@@ -963,6 +974,7 @@ export function useCalDAVInstance(): UseCalDAVReturn {
       )
       return { succeeded, failed }
     } finally {
+      finish()
       isProcessingRef.current = false
     }
   }, [storeUpdateEvent, storeDeleteEvent])
@@ -971,6 +983,7 @@ export function useCalDAVInstance(): UseCalDAVReturn {
   // the browser says the network is back — waiting out the rest of the tick
   // after reconnecting is the one time the delay is both avoidable and obvious.
   useEffect(() => {
+    if (!writer) return
     processPendingChanges()
 
     const interval = setInterval(() => {
@@ -984,7 +997,7 @@ export function useCalDAVInstance(): UseCalDAVReturn {
       clearInterval(interval)
       window.removeEventListener('online', onOnline)
     }
-  }, [processPendingChanges])
+  }, [processPendingChanges, writer])
 
   useEffect(() => {
     const loadedAccounts = storage.getAllAccounts()
@@ -992,6 +1005,7 @@ export function useCalDAVInstance(): UseCalDAVReturn {
     setAccounts(loadedAccounts)
     setCalendars(loadedCalendars)
 
+    if (!writer || !isWriter()) return
     const existingIds = storeCalendars.map((c) => c.id)
     for (const cal of loadedCalendars) {
       // Skip the Calino Settings calendar — it's hidden from the UI
@@ -1063,8 +1077,8 @@ export function useCalDAVInstance(): UseCalDAVReturn {
         }
       }
     }
-    checkCardDAV()
-  }, [])
+    void trackTabWork(checkCardDAV())
+  }, [writer])
 
   const addAccount = useCallback(
     async (
@@ -1122,21 +1136,18 @@ export function useCalDAVInstance(): UseCalDAVReturn {
           return
         }
 
-        const credential = await saveCredentials({
-          serverUrl: discoveredUrl,
-          username,
-          password,
-          customHeaders,
-        })
-
+        // A server can answer the probe before its calendar list is available.
+        // Keep discovery in memory so retries cannot leave orphaned credentials.
+        const draft = { serverUrl: discoveredUrl, username, password, customHeaders }
         const detectedProtocol: CalendarProtocol = probe.protocol ?? 'caldav'
         options.onProtocolDetected?.(detectedProtocol)
         console.log('[CalDAV] addAccount: creating client...')
         const client = await createCalendarBackend(
           discoveredUrl,
-          credential,
+          { id: 'discovery', ...draft },
           proxyUrl,
-          detectedProtocol
+          detectedProtocol,
+          { fresh: true }
         )
         reportProgress({ label: i18n.t('caldav:progress.lookingForCalendars') })
         console.log('[CalDAV] addAccount: fetching calendars...')
@@ -1146,6 +1157,7 @@ export function useCalDAVInstance(): UseCalDAVReturn {
         )
         console.log('[CalDAV] addAccount: found', serverCalendars.length, 'calendars')
 
+        const credential = await saveCredentials(draft)
         const newAccount = storage.saveAccount({
           collections: options.collections,
           name,
@@ -2209,9 +2221,10 @@ export function useCalDAVInstance(): UseCalDAVReturn {
 
   const syncAccount = useCallback(
     (accountId: string): Promise<void> => {
+      if (!isWriter()) return Promise.resolve()
       const existing = inFlightSyncs.get(accountId)
       if (existing) return existing
-      const run = runSyncAccount(accountId).finally(() => {
+      const run = trackTabWork(runSyncAccount(accountId)).finally(() => {
         inFlightSyncs.delete(accountId)
       })
       inFlightSyncs.set(accountId, run)
@@ -2459,23 +2472,17 @@ export function useCalDAVInstance(): UseCalDAVReturn {
   const isUnlocked = useConfigStore((state) => state.isUnlocked)
   const hasPreconfiguredAccounts = useConfigStore((state) => state.hasPreconfiguredAccounts)
 
-  useEffect(() => {
-    if (!isUnlocked || !hasPreconfiguredAccounts || autoConnectDone) {
-      return
-    }
+  const applyAccounts = useCallback(
+    async (retry?: ReadonlySet<number>) => {
+      const failures = new Map<number, unknown>()
+      const { config, isUnlocked, getDecryptedCredentials } = useConfigStore.getState()
+      if (!config || !isUnlocked) return failures
+      const decrypted = getDecryptedCredentials()
 
-    const { config, getDecryptedCredentials } = useConfigStore.getState()
-    if (!config) return
-
-    // Mark immediately to prevent any re-runs across all hook instances
-    autoConnectDone = true
-
-    const decrypted = getDecryptedCredentials()
-
-    // Run sequentially to avoid localStorage race conditions in saveCredentials
-    const connectAccounts = async (): Promise<void> => {
+      // Run sequentially to avoid localStorage race conditions in saveCredentials
       let connected = 0
       for (let i = 0; i < decrypted.length; i++) {
+        if (retry && !retry.has(i)) continue
         const credential = decrypted[i]
         const accountName = config.accounts[i]?.name ?? credential.username
         const headers = credential.customHeaders ?? {}
@@ -2542,6 +2549,7 @@ export function useCalDAVInstance(): UseCalDAVReturn {
           )
           if (storage.getAllAccounts().length > accounts.length) connected++
         } catch (err) {
+          failures.set(i, err)
           console.error(`[CalDAV] Failed to apply preconfigured account ${accountName}:`, err)
         }
       }
@@ -2554,9 +2562,22 @@ export function useCalDAVInstance(): UseCalDAVReturn {
           deleteCalendar('default')
         }
       }
-    }
-    connectAccounts()
-  }, [addAccount, updateAccount, isUnlocked, hasPreconfiguredAccounts])
+      return failures
+    },
+    [addAccount, updateAccount]
+  )
+  const {
+    start,
+    failed: provisioningFailed,
+    retry: retryProvisioning,
+  } = useProvisioning(applyAccounts)
+
+  useEffect(() => {
+    if (!writer || !isWriter() || !isUnlocked || !hasPreconfiguredAccounts || autoConnectDone)
+      return
+    autoConnectDone = true
+    void start()
+  }, [start, isUnlocked, hasPreconfiguredAccounts, writer])
 
   const syncAll = useCallback(async (): Promise<void> => {
     // One account failing must not prevent the rest from syncing: runSyncAccount
@@ -2593,7 +2614,8 @@ export function useCalDAVInstance(): UseCalDAVReturn {
   }, [syncAll])
 
   const createEvent = useCallback(
-    async (calendarId: string, event: CalendarEvent): Promise<void> => {
+    async (calendarId: string, input: CalendarEvent): Promise<void> => {
+      const event = withAutoCategories(input)
       if (caldavDebugMode) {
         console.log('[CalDAV] createEvent called:', {
           calendarId,
@@ -2727,7 +2749,7 @@ export function useCalDAVInstance(): UseCalDAVReturn {
 
       // Same convention as createEvent: a freshly created resource starts at
       // SEQUENCE 0 regardless of what the source file claimed.
-      const group = events.map((event) => ({ ...event, sequence: 0 }))
+      const group = events.map((event) => ({ ...withAutoCategories(event), sequence: 0 }))
       const master = group.find((event) => !event.recurrenceId) ?? group[0]
 
       try {
@@ -3032,7 +3054,8 @@ export function useCalDAVInstance(): UseCalDAVReturn {
   )
 
   const updateEventFn = useCallback(
-    async (calendarId: string, event: CalendarEvent): Promise<void> => {
+    async (calendarId: string, input: CalendarEvent): Promise<void> => {
+      const event = withAutoCategories(input)
       if (caldavDebugMode) {
         console.log('[CalDAV] updateEvent called:', {
           calendarId,
@@ -3752,6 +3775,8 @@ export function useCalDAVInstance(): UseCalDAVReturn {
     accounts,
     calendars,
     syncState,
+    provisioningFailed,
+    retryProvisioning,
     addAccount,
     removeAccount,
     updateAccount,

@@ -1,4 +1,23 @@
 {
+  "desktop": {
+    "startup": "启动",
+    "login": "登录时启动 Calino",
+    "loginHint": "仅适用于此设备。",
+    "tray": "启动时最小化到系统托盘",
+    "trayHint": "从系统托盘打开 Calino 或再次启动 Calino，即可显示窗口。",
+    "blocked": "Windows 已禁用此项。请在“启动应用”中启用 Calino。",
+    "stale": "启动项指向其他位置。请启用自动启动以使用此处的 Calino。",
+    "failed": "无法应用此设置。请重试。",
+    "effects": "窗口效果",
+    "main": "主窗口",
+    "mainHint": "将效果应用于顶部栏和侧边栏。日历网格保持不透明。",
+    "mini": "迷你日历",
+    "miniHint": "将效果应用于弹出窗口。编辑器保持不透明。",
+    "solid": "不透明",
+    "mica": "云母",
+    "blur": "背景模糊",
+    "disabled": "系统已禁用窗口效果。"
+  },
   "nav": {
     "title": "设置",
     "general": "通用",
@@ -161,11 +180,13 @@
     "overdueTaskBadge": {
       "label": "逾期任务角标",
       "desc": "在应用图标上显示逾期任务的角标"
-    },
-    "rollingTaskCompletion": {
-      "label": "用于移动同步的滚动完成",
-      "desc": "将定期任务移动到下一个日期，并将每个已完成的发生作为其自己的任务保存。与 DAVx⁵/OpenTasks、Tasks.org 和 Apple Reminders 进行双向同步所必需。"
     }
+  },
+  "rollingTaskCompletion": {
+    "label": "用于移动同步的滚动完成",
+    "desc": "将定期任务移动到下一个日期，并将每个已完成的发生作为其自己的任务保存。与 DAVx⁵/OpenTasks、Tasks.org 和 Apple Reminders 进行双向同步所必需。",
+    "learnMore": "了解更多",
+    "location": "在侧边栏中右键点击已连接的日历，然后选择“{{settings}}”。"
   },
   "calendar": {
     "title": "日历",
@@ -202,6 +223,7 @@
     },
     "showWeekNumbersInSidebar": {
       "label": "在侧栏显示周数",
+      "desktopLabel": "在侧边栏和迷你日历中显示周数",
       "desc": "在迷你日历的每行旁显示 ISO 周数",
       "ariaLabel": "在侧栏显示周数"
     },
@@ -834,6 +856,7 @@
       "body": "如对本隐私政策有疑问，请联系："
     }
   },
+  "plaintextConfigWarning": "此服务器使用明文凭据。任何能下载配置文件的人都可以查看其中的密码和私密订阅链接。",
   "hostedConfigSignIn": {
     "title": "连接托管配置",
     "description": "登录以下载此实例的共享配置。",
@@ -908,7 +931,20 @@
       "title": "Calino 设置",
       "subtitle": "为你的自托管 Calino 实例生成配置文件。",
       "stepAccounts": "账户",
-      "stepPassword": "密码",
+      "stepProtection": "保护",
+      "advanced": "高级",
+      "plaintext": "明文凭据",
+      "plaintextWarning": "任何能读取此文件的人都可以使用其中的密码、身份验证请求头和私人日历网址。",
+      "plaintextUse": "请为无人值守的显示屏使用单独的只读账户。此选项需要支持明文凭据的 Docker 镜像。",
+      "plaintextConsent": "我要保存所有凭据，不进行加密。",
+      "plaintextInvalid": "请返回“账户”。检查名称、网址和登录信息。",
+      "plaintextDownload": "下载明文 JSON",
+      "plaintextRestrict": "默认情况下，下载功能处于禁用状态。请按照部署说明进行设置，仅允许显示设备访问该文件。",
+      "plaintextMount": "将包含 <code>calino.config.json</code> 的目录以只读方式挂载到 <code>/calino</code>。",
+      "plaintextFlag": "在容器环境中设置 <code>CALINO_ALLOW_PLAINTEXT_CREDENTIALS=true</code>。",
+      "plaintextRestart": "重新创建容器。",
+      "displayPath": "如需使用仪表板，请在 Calino 服务器上打开 <code>{{path}}</code>。",
+      "displayGuide": "部署和仪表板设置说明",
       "stepDownload": "下载",
       "remove": "移除 {{name}}",
       "displayName": "显示名称",

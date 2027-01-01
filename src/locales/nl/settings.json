@@ -1,4 +1,23 @@
 {
+  "desktop": {
+    "startup": "Opstarten",
+    "login": "Calino starten wanneer ik me aanmeld",
+    "loginHint": "Geldt alleen voor dit apparaat.",
+    "tray": "Starten in het systeemvak",
+    "trayHint": "Open Calino vanuit het systeemvak of start Calino opnieuw om het venster te tonen.",
+    "blocked": "Windows heeft dit item uitgeschakeld. Schakel Calino in bij Opstart-apps.",
+    "stale": "Het opstartitem verwijst naar een andere locatie. Schakel automatisch starten in om deze versie van Calino te gebruiken.",
+    "failed": "Kan de instelling niet toepassen. Probeer het opnieuw.",
+    "effects": "Venstereffecten",
+    "main": "Hoofdvenster",
+    "mainHint": "Pas het effect toe op de kop en de zijbalk. Het agendaraster blijft ondoorzichtig.",
+    "mini": "Miniagenda",
+    "miniHint": "Pas het effect toe op de pop-up. De editor blijft ondoorzichtig.",
+    "solid": "Ondoorzichtig",
+    "mica": "Mica",
+    "blur": "Vervaagde achtergrond",
+    "disabled": "Het systeem heeft venstereffecten uitgeschakeld."
+  },
   "nav": {
     "title": "Instellingen",
     "general": "Algemeen",
@@ -161,11 +180,13 @@
     "overdueTaskBadge": {
       "label": "Badge voor achterstallige taken",
       "desc": "Een badge op het app-pictogram tonen voor achterstallige taken"
-    },
-    "rollingTaskCompletion": {
-      "label": "Doorschuivende voltooiing voor mobiele synchronisatie",
-      "desc": "Verplaats een terugkerende taak naar de volgende datum en sla elke voltooide gebeurtenis op als een eigen taak. Vereist voor tweewegsynchronisatie met DAVx⁵/OpenTasks, Tasks.org en Apple Reminders."
     }
+  },
+  "rollingTaskCompletion": {
+    "label": "Doorschuivende voltooiing voor mobiele synchronisatie",
+    "desc": "Verplaats een terugkerende taak naar de volgende datum en sla elke voltooide gebeurtenis op als een eigen taak. Vereist voor tweewegsynchronisatie met DAVx⁵/OpenTasks, Tasks.org en Apple Reminders.",
+    "learnMore": "Meer informatie",
+    "location": "Klik in de zijbalk met de rechtermuisknop op een gekoppelde agenda en kies ‘{{settings}}’."
   },
   "calendar": {
     "title": "Agenda",
@@ -202,6 +223,7 @@
     },
     "showWeekNumbersInSidebar": {
       "label": "Weeknummers tonen in zijbalk",
+      "desktopLabel": "Weeknummers tonen in de zijbalk en de miniagenda",
       "desc": "ISO-weeknummers naast elke rij in de miniagenda tonen",
       "ariaLabel": "Weeknummers tonen in zijbalk"
     },
@@ -834,6 +856,7 @@
       "body": "Neem bij vragen over dit privacybeleid contact op met:"
     }
   },
+  "plaintextConfigWarning": "Deze server gebruikt onversleutelde inloggegevens. Iedereen die de configuratie kan downloaden, kan de wachtwoorden en privé-URL’s van feeds in het bestand lezen.",
   "hostedConfigSignIn": {
     "title": "Verbinding maken met de gehoste configuratie",
     "description": "Meld je aan om de gedeelde configuratie van deze instantie te downloaden.",
@@ -908,7 +931,20 @@
       "title": "Calino-installatie",
       "subtitle": "Genereer een configuratiebestand voor je zelfgehoste Calino-instantie.",
       "stepAccounts": "Accounts",
-      "stepPassword": "Wachtwoord",
+      "stepProtection": "Beveiliging",
+      "advanced": "Geavanceerd",
+      "plaintext": "Onversleutelde inloggegevens",
+      "plaintextWarning": "Iedereen die dit bestand kan lezen, kan de wachtwoorden, authenticatieheaders en privé-URL’s van agenda’s gebruiken.",
+      "plaintextUse": "Gebruik voor een onbeheerd scherm een apart account met alleen leesrechten. Deze optie vereist een Docker-image dat onversleutelde inloggegevens ondersteunt.",
+      "plaintextConsent": "Ik wil alle inloggegevens zonder versleuteling opslaan.",
+      "plaintextInvalid": "Ga terug naar Accounts. Controleer de namen, URL’s en inloggegevens.",
+      "plaintextDownload": "Onversleutelde JSON downloaden",
+      "plaintextRestrict": "Downloads zijn standaard uitgeschakeld. Volg de installatie-instructies om alleen het scherm toegang tot het bestand te geven.",
+      "plaintextMount": "Koppel de map met <code>calino.config.json</code> als alleen-lezen aan <code>/calino</code>.",
+      "plaintextFlag": "Stel <code>CALINO_ALLOW_PLAINTEXT_CREDENTIALS=true</code> in de containeromgeving in.",
+      "plaintextRestart": "Maak de container opnieuw aan.",
+      "displayPath": "Open voor een dashboard <code>{{path}}</code> op je Calino-server.",
+      "displayGuide": "Instructies voor installatie en dashboard",
       "stepDownload": "Downloaden",
       "remove": "{{name}} verwijderen",
       "displayName": "Weergavenaam",
