@@ -3,13 +3,13 @@ import { render, fireEvent } from '@testing-library/react'
 import { useRef } from 'react'
 import { useFocusTrap } from '../useFocusTrap'
 
-function TrapHarness({ active }: { active: boolean }) {
+function TrapHarness({ active, sheet = false }: { active: boolean; sheet?: boolean }) {
   const ref = useRef<HTMLDivElement>(null)
-  useFocusTrap(ref, active)
+  useFocusTrap(ref, active, sheet ? 'container' : 'first')
   return (
     <div>
       <button data-testid="outside">outside</button>
-      <div ref={ref}>
+      <div ref={ref} tabIndex={sheet ? -1 : undefined} data-testid="dialog">
         <button data-testid="first">first</button>
         <button data-testid="middle">middle</button>
         <button data-testid="last">last</button>
@@ -35,6 +35,17 @@ function HiddenDescendantHarness({ active }: { active: boolean }) {
 describe('useFocusTrap', () => {
   it('moves focus into the container when activated', () => {
     const { getByTestId } = render(<TrapHarness active />)
+    expect(document.activeElement).toBe(getByTestId('first'))
+  })
+
+  it('starts on the sheet and keeps either Tab direction inside it', () => {
+    const { getByTestId } = render(<TrapHarness active sheet />)
+    const dialog = getByTestId('dialog')
+    expect(document.activeElement).toBe(dialog)
+    fireEvent.keyDown(dialog, { key: 'Tab', shiftKey: true })
+    expect(document.activeElement).toBe(getByTestId('last'))
+    dialog.focus()
+    fireEvent.keyDown(dialog, { key: 'Tab' })
     expect(document.activeElement).toBe(getByTestId('first'))
   })
 

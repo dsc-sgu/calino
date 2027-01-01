@@ -14,9 +14,13 @@ const FOCUSABLE_SELECTOR = [
  * restores focus to the previously-focused element on deactivation.
  *
  * Handles Tab / Shift+Tab wrapping at the focusable boundaries. Safe to use in
- * dialogs rendered via portals.
+ * dialogs rendered via portals. For container focus, give the dialog tabIndex={-1}.
  */
-export function useFocusTrap(containerRef: RefObject<HTMLElement | null>, active: boolean): void {
+export function useFocusTrap(
+  containerRef: RefObject<HTMLElement | null>,
+  active: boolean,
+  initialFocus: 'first' | 'container' = 'first'
+): void {
   useEffect(() => {
     if (!active) return
     const container = containerRef.current
@@ -36,9 +40,12 @@ export function useFocusTrap(containerRef: RefObject<HTMLElement | null>, active
 
     // If focus isn't already inside the container, move it in.
     if (!container.contains(document.activeElement)) {
-      const focusable = getFocusable()
-      const first = focusable[0] ?? container
-      first.focus()
+      if (initialFocus === 'container') {
+        container.focus({ preventScroll: true })
+      } else {
+        const first = getFocusable()[0] ?? container
+        first.focus()
+      }
     }
 
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -52,13 +59,14 @@ export function useFocusTrap(containerRef: RefObject<HTMLElement | null>, active
       const last = focusable[focusable.length - 1]
       const activeEl = document.activeElement as HTMLElement | null
 
+      const atContainer = activeEl === container || !container.contains(activeEl)
       if (e.shiftKey) {
-        if (activeEl === first || !container.contains(activeEl)) {
+        if (activeEl === first || atContainer) {
           e.preventDefault()
           last.focus()
         }
       } else {
-        if (activeEl === last || !container.contains(activeEl)) {
+        if (activeEl === last || atContainer) {
           e.preventDefault()
           first.focus()
         }
@@ -73,5 +81,5 @@ export function useFocusTrap(containerRef: RefObject<HTMLElement | null>, active
         previouslyFocused.focus()
       }
     }
-  }, [active, containerRef])
+  }, [active, containerRef, initialFocus])
 }

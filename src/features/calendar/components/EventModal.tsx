@@ -442,7 +442,10 @@ export function EventModal(): JSX.Element | null {
   // Enter in it submits nothing, and its `required` never runs.
   const formId = useId()
 
-  useFocusTrap(dialogRef, isModalOpen && !isClosing)
+  // On iOS the sheet is still offscreen when focus moves into it. Focus the
+  // dialog without scrolling to the small edit control during its entrance.
+  const focusSheet = isMobile && selectedEventId !== null
+  useFocusTrap(dialogRef, isModalOpen && !isClosing, focusSheet ? 'container' : 'first')
 
   // Title autocomplete
   const [titleSuggestions, setTitleSuggestions] = useState<CalendarEvent[]>([])
@@ -1931,6 +1934,7 @@ export function EventModal(): JSX.Element | null {
     >
       <motion.div
         ref={dialogRef}
+        tabIndex={focusSheet ? -1 : undefined}
         className={`${styles.modalCard} ${isClosing ? styles.modalClosing : ''}`}
         style={{ y: sheetY }}
         onClick={(e) => e.stopPropagation()}

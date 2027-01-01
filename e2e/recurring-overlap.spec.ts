@@ -50,6 +50,7 @@ test('opening a detached occurrence excludes only that entry from overlap advice
     .first()
     .click()
   const preview = page.locator('[data-component="event-preview"]')
+  const scale = await page.evaluate(() => window.visualViewport?.scale)
   await preview.getByRole('button', { name: 'Open event' }).tap()
   const editor = page.locator('[data-component="modal-card"]')
   await expect(editor.locator('[data-component="event-title-input"]')).toHaveValue(
@@ -58,4 +59,8 @@ test('opening a detached occurrence excludes only that entry from overlap advice
   const hint = editor.locator('[data-component="overlap-hint"]')
   await expect(hint).toContainText('Another appointment')
   await expect(hint).not.toContainText('Revised meeting')
+  await expect(editor).toBeFocused()
+  expect(await page.evaluate(() => window.visualViewport?.scale)).toBe(scale)
+  await page.keyboard.press('Tab')
+  await expect(editor.getByRole('button', { name: 'Focus title input' })).toBeFocused()
 })
