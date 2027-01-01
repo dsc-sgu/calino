@@ -1,4 +1,23 @@
 {
+  "desktop": {
+    "startup": "Avvio",
+    "login": "Avvia Calino all’accesso",
+    "loginHint": "Solo su questo dispositivo.",
+    "tray": "Avvia nell’area di notifica",
+    "trayHint": "Apri Calino dall’area di notifica o avvialo di nuovo per mostrare la finestra.",
+    "blocked": "Windows ha disattivato questa voce. Attiva Calino nelle app di avvio.",
+    "stale": "La voce di avvio indica un altro percorso. Attiva l’avvio per usare questa copia di Calino.",
+    "failed": "Impossibile applicare l’impostazione. Riprova.",
+    "effects": "Effetti delle finestre",
+    "main": "Finestra principale",
+    "mainHint": "Applica l’effetto all’intestazione e alla barra laterale. La griglia del calendario rimane opaca.",
+    "mini": "Mini calendario",
+    "miniHint": "Applica l’effetto alla finestra del mini calendario. L’editor rimane opaco.",
+    "solid": "Opaco",
+    "mica": "Mica",
+    "blur": "Sfondo sfocato",
+    "disabled": "Il sistema ha disattivato gli effetti delle finestre."
+  },
   "nav": {
     "title": "Impostazioni",
     "general": "Generale",
@@ -161,11 +180,13 @@
     "overdueTaskBadge": {
       "label": "Badge attività scadute",
       "desc": "Mostra un badge sull'icona dell'app per le attività scadute"
-    },
-    "rollingTaskCompletion": {
-      "label": "Completamento a rotazione per la sincronizzazione mobile",
-      "desc": "Sposta un'attività ricorrente alla data successiva e salva ogni occorrenza completata come attività a sé stante. Necessario per la sincronizzazione bidirezionale con DAVx⁵/OpenTasks, Tasks.org e Apple Reminders."
     }
+  },
+  "rollingTaskCompletion": {
+    "label": "Completamento a rotazione per la sincronizzazione mobile",
+    "desc": "Sposta un'attività ricorrente alla data successiva e salva ogni occorrenza completata come attività a sé stante. Necessario per la sincronizzazione bidirezionale con DAVx⁵/OpenTasks, Tasks.org e Apple Reminders.",
+    "learnMore": "Scopri di più",
+    "location": "Nella barra laterale, fai clic con il tasto destro su un calendario collegato e scegli «{{settings}}»."
   },
   "calendar": {
     "title": "Calendario",
@@ -202,6 +223,7 @@
     },
     "showWeekNumbersInSidebar": {
       "label": "Mostra i numeri delle settimane nella barra laterale",
+      "desktopLabel": "Mostra i numeri delle settimane nella barra laterale e nel mini calendario",
       "desc": "Visualizza i numeri delle settimane ISO accanto a ciascuna riga nel mini calendario",
       "ariaLabel": "Mostra i numeri delle settimane nella barra laterale"
     },
@@ -834,6 +856,7 @@
       "body": "Per domande su questa informativa sulla privacy, contattaci:"
     }
   },
+  "plaintextConfigWarning": "Questo server usa credenziali in chiaro. Chiunque possa scaricare la configurazione può leggere le password e gli URL dei feed privati che contiene.",
   "hostedConfigSignIn": {
     "title": "Connetti alla configurazione ospitata",
     "description": "Accedi per scaricare la configurazione condivisa di questa istanza.",
@@ -908,7 +931,20 @@
       "title": "Configurazione di Calino",
       "subtitle": "Genera un file di configurazione per la tua istanza Calino self-hosted.",
       "stepAccounts": "Account",
-      "stepPassword": "Password",
+      "stepProtection": "Protezione",
+      "advanced": "Avanzate",
+      "plaintext": "Credenziali in chiaro",
+      "plaintextWarning": "Chiunque possa leggere questo file può usare le password, le intestazioni di autenticazione e gli URL privati dei calendari.",
+      "plaintextUse": "Per uno schermo incustodito, usa un account separato di sola lettura. Questa opzione richiede un’immagine Docker che supporti le credenziali in chiaro.",
+      "plaintextConsent": "Voglio salvare tutte le credenziali senza cifratura.",
+      "plaintextInvalid": "Torna ad Account. Controlla i nomi, gli URL e i dati di accesso.",
+      "plaintextDownload": "Scarica JSON in chiaro",
+      "plaintextRestrict": "I download sono disattivati per impostazione predefinita. Segui le istruzioni per la distribuzione per consentire l’accesso al file solo allo schermo.",
+      "plaintextMount": "Monta la cartella che contiene <code>calino.config.json</code> in sola lettura su <code>/calino</code>.",
+      "plaintextFlag": "Imposta <code>CALINO_ALLOW_PLAINTEXT_CREDENTIALS=true</code> nell’ambiente del contenitore.",
+      "plaintextRestart": "Ricrea il contenitore.",
+      "displayPath": "Per una dashboard, apri <code>{{path}}</code> sul tuo server Calino.",
+      "displayGuide": "Istruzioni per la distribuzione e la dashboard",
       "stepDownload": "Download",
       "remove": "Rimuovi {{name}}",
       "displayName": "Nome visualizzato",

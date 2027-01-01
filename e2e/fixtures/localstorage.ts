@@ -60,6 +60,7 @@ interface ContactSeed {
   /** vCard UID. `Contact.id` IS the UID, so this is what RELATED/MEMBER reference. */
   id: string
   displayName: string
+  photo?: string
   addressBookId: string
   /** ISO date (YYYY-MM-DD) for the birthday card's "Add to calendar" flow. */
   birthday?: string
@@ -333,7 +334,7 @@ export async function seedContacts(
             title: '',
             note: '',
             categories: c.categories ?? [],
-            photo: null,
+            photo: c.photo ?? null,
             birthday: c.birthday ?? '',
             anniversary: c.anniversary ?? '',
             emails: [],
@@ -378,6 +379,7 @@ export async function seedStoreCalendars(
   calendars: Array<{
     id: string
     name: string
+    accountId?: string
     color?: string
     isDefault?: boolean
     /** Mark the calendar read-only (webcal-style) so writable-target UIs skip it. */
@@ -387,6 +389,7 @@ export async function seedStoreCalendars(
   const seeds = calendars.map((calendar, index) => ({
     id: calendar.id,
     name: calendar.name,
+    accountId: calendar.accountId,
     color: calendar.color ?? (index === 0 ? '#4285F4' : '#E8710A'),
     isVisible: true,
     isDefault: calendar.isDefault ?? index === 0,

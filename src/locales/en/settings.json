@@ -1,4 +1,23 @@
 {
+  "desktop": {
+    "startup": "Startup",
+    "login": "Start Calino when I sign in",
+    "loginHint": "Applies to this device only.",
+    "tray": "Start in the system tray",
+    "trayHint": "Open Calino from the tray or start it again to show the window.",
+    "blocked": "Windows has disabled this entry. Enable Calino in Startup apps.",
+    "stale": "The startup entry points to another location. Turn on startup to use this copy of Calino.",
+    "failed": "Could not apply the desktop setting. Try again.",
+    "effects": "Window effects",
+    "main": "Main window",
+    "mainHint": "Apply the effect to the header and sidebar. The calendar grid stays solid.",
+    "mini": "Mini calendar",
+    "miniHint": "Apply the effect to the popup. The editor stays solid.",
+    "solid": "Solid",
+    "mica": "Mica",
+    "blur": "Background blur",
+    "disabled": "Your system has disabled window effects."
+  },
   "nav": {
     "title": "Settings",
     "general": "General",
@@ -161,11 +180,13 @@
     "overdueTaskBadge": {
       "label": "Overdue Task Badge",
       "desc": "Show a badge on the app icon for overdue tasks"
-    },
-    "rollingTaskCompletion": {
-      "label": "Rolling completion for mobile sync",
-      "desc": "Move a recurring task to its next date and save each completed occurrence as its own task. Required for two-way sync with DAVx⁵/OpenTasks, Tasks.org, and Apple Reminders."
     }
+  },
+  "rollingTaskCompletion": {
+    "label": "Rolling completion for mobile sync",
+    "desc": "Move a recurring task to its next date and save each completed occurrence as its own task. Required for two-way sync with DAVx⁵/OpenTasks, Tasks.org, and Apple Reminders.",
+    "learnMore": "Learn more",
+    "location": "In the sidebar, right-click a connected calendar and choose {{settings}}."
   },
   "calendar": {
     "title": "Calendar",
@@ -202,6 +223,7 @@
     },
     "showWeekNumbersInSidebar": {
       "label": "Show Week Numbers in Sidebar",
+      "desktopLabel": "Show Week Numbers in Sidebar and Mini Calendar",
       "desc": "Display ISO week numbers next to each row in the mini calendar",
       "ariaLabel": "Show week numbers in sidebar"
     },
@@ -834,6 +856,7 @@
       "body": "If you have questions about this privacy policy, please contact:"
     }
   },
+  "plaintextConfigWarning": "This server uses plaintext credentials. Anyone who can download the configuration can read the passwords and private feed URLs it contains.",
   "hostedConfigSignIn": {
     "title": "Connect to hosted configuration",
     "description": "Sign in to download this instance’s shared configuration.",
@@ -908,7 +931,20 @@
       "title": "Calino Setup",
       "subtitle": "Generate a configuration file for your self-hosted Calino instance.",
       "stepAccounts": "Accounts",
-      "stepPassword": "Password",
+      "stepProtection": "Protection",
+      "advanced": "Advanced",
+      "plaintext": "Plaintext credentials",
+      "plaintextWarning": "Anyone who can read this file can use its passwords, authentication headers and private calendar URLs.",
+      "plaintextUse": "Use a separate read-only account for an unattended display. This option requires a Docker image that supports plaintext credentials.",
+      "plaintextConsent": "I want to save all credentials without encryption.",
+      "plaintextInvalid": "Go back to Accounts. Check the names, URLs and sign-in details.",
+      "plaintextDownload": "Download plaintext JSON",
+      "plaintextRestrict": "Downloads are disabled by default. Follow the deployment instructions to give only the display access to the file.",
+      "plaintextMount": "Mount the directory that contains <code>calino.config.json</code> as read-only at <code>/calino</code>.",
+      "plaintextFlag": "Set <code>CALINO_ALLOW_PLAINTEXT_CREDENTIALS=true</code> in the container environment.",
+      "plaintextRestart": "Recreate the container.",
+      "displayPath": "For a dashboard, open <code>{{path}}</code> on your Calino server.",
+      "displayGuide": "Deployment and dashboard instructions",
       "stepDownload": "Download",
       "remove": "Remove {{name}}",
       "displayName": "Display name",

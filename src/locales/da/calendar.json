@@ -22,6 +22,25 @@
     "mini": "Mini calendar",
     "unset": "Not assigned",
     "conflict": "Shortcut unavailable",
+    "miniPosition": "Minikalenderens placering",
+    "miniPositionHint": "Hjørnet af skærmen, den åbner i.",
+    "miniPositionFailed": "Placeringen kunne ikke gemmes.",
+    "corners": {
+      "bottom-right": "Nederst til højre",
+      "bottom-left": "Nederst til venstre",
+      "top-right": "Øverst til højre",
+      "top-left": "Øverst til venstre"
+    },
+    "editor": {
+      "back": "Tilbage",
+      "editEvent": "Rediger begivenhed",
+      "editTask": "Rediger opgave",
+      "applyTo": "Anvend på",
+      "saved": "Gemte “{{title}}”",
+      "deleted": "Slettede “{{title}}”",
+      "unsynced": "Gemt her. Den sendes til serveren senere.",
+      "gone": "Posten findes ikke længere."
+    },
     "open": "Open full calendar"
   },
   "today": {

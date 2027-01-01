@@ -1,9 +1,12 @@
+import { TabHandover, EditingRoute } from './components/TabHandover'
+import { useTabWriter } from './hooks/useTabWriter'
 import { DesktopIntegration } from './features/desktop/Desktop'
+import { isDesktop } from './features/desktop/tauri'
 import { ChunkRecovery, DeploymentUpdate } from './features/releases/DeploymentUpdate'
 import { TodayAnnouncement } from './features/releases/TodayAnnouncement'
 import type { JSX, MouseEvent as ReactMouseEvent } from 'react'
 import { useCallback, useEffect, useState, useRef, lazy, Suspense } from 'react'
-import { BrowserRouter, Routes, Route, useNavigate, useLocation } from 'react-router'
+import { BrowserRouter, Routes, Route, useNavigate, useLocation, useMatch } from 'react-router'
 import { Toaster } from 'sonner'
 import { Capacitor } from '@capacitor/core'
 import type { PluginListenerHandle } from '@capacitor/core'
@@ -244,7 +247,10 @@ function useViewManager(): void {
 
     // Today is a reversible startup override, including on phones.
     if (isRootRoute || (!todayEnabled && location.pathname === VIEW_ROUTES.today)) {
-      const startup = todayEnabled && todayStartup ? 'today' : isMobile ? 'agenda' : defaultView
+      // A desktop webview started in the tray can report a phone-sized
+      // viewport until its first show. Preserve the user's chosen view.
+      const mobile = isMobile && !(isDesktop && document.hidden)
+      const startup = todayEnabled && todayStartup ? 'today' : mobile ? 'agenda' : defaultView
       lastUrlView.current = null
       navigate(VIEW_ROUTES[startup], { replace: true })
       return
@@ -334,6 +340,7 @@ function CalendarApp(): JSX.Element {
   const journalModalDate = useCalendarStore((state) => state.journalModalDate)
   const journalStartInCompose = useCalendarStore((state) => state.journalStartInCompose)
   const closeJournalModal = useCalendarStore((state) => state.closeJournalModal)
+  const writer = useTabWriter()
   const { importFromCamera } = useAIPhotoImport()
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false)
   // The palette is a lazy chunk, so it can't be mounted from the start. Once
@@ -918,7 +925,7 @@ function CalendarApp(): JSX.Element {
       <ErrorBoundary fallback={null}>
         <EventModal />
       </ErrorBoundary>
-      {integrationsMounted && (
+      {writer && integrationsMounted && (
         <ErrorBoundary fallback={null}>
           <Suspense fallback={null}>
             <DeferredCalendarIntegrations />
@@ -953,7 +960,7 @@ function CalendarApp(): JSX.Element {
           </Suspense>
         </ErrorBoundary>
       )}
-      <OnboardingModal onAddCalendar={() => setShowAddCalendar(true)} />
+      {writer && <OnboardingModal onAddCalendar={() => setShowAddCalendar(true)} />}
       <ShortcutsHelp
         isOpen={isShortcutsHelpOpen}
         onClose={() => {
@@ -980,6 +987,39 @@ function GitHubPagesRedirect(): null {
   }, [location, navigate])
 
   return null
+}
+
+const DisplayAgenda = lazy(() => import('./features/calendar/components/DisplayAgenda'))
+
+// Keep the interactive calendar (including its shortcuts, dialogs and integrations)
+// unmounted on a display. The URL changes presentation only.
+function CalendarSurface({ children }: { children: React.ReactNode }): JSX.Element | null {
+  const { search } = useLocation()
+  const agenda = useMatch(VIEW_ROUTES.agenda)
+  const setup = useMatch('/setup')
+  const locked = useConfigStore(
+    (s) =>
+      s.runtimeSignIn === 'required' ||
+      ((s.hasPreconfiguredAccounts || s.hasPreconfiguredWebcal) && !s.isUnlocked)
+  )
+  if (agenda && new URLSearchParams(search).get('display') === 'true') {
+    if (locked) return null
+    return (
+      <CalDAVProvider>
+        <ErrorBoundary>
+          <Suspense fallback={null}>
+            <DisplayAgenda />
+          </Suspense>
+        </ErrorBoundary>
+      </CalDAVProvider>
+    )
+  }
+  return (
+    <CalDAVProvider>
+      {children}
+      {!Capacitor.isNativePlatform() && !setup && <CookieConsent />}
+    </CalDAVProvider>
+  )
 }
 
 function App(): JSX.Element {
@@ -1061,7 +1101,9 @@ function App(): JSX.Element {
   return (
     <BrowserRouter basename={getBasePath() || '/'}>
       <ThemeProvider>
-        <CalDAVProvider>
+        <HostedConfigSignIn />
+        <MasterPasswordPrompt />
+        <CalendarSurface>
           {/* Skip link — the first tabbable element in the document. Visually
               hidden until focused, then appears top-left so keyboard users can
               jump past the header/sidebar straight to the app content. */}
@@ -1071,6 +1113,7 @@ function App(): JSX.Element {
           <GitHubPagesRedirect />
           <DesktopIntegration />
           <ThemedToaster />
+          <TabHandover />
           <GlobalProgress />
           {overdueTaskBadge && (
             <ErrorBoundary fallback={null}>
@@ -1079,9 +1122,6 @@ function App(): JSX.Element {
               </Suspense>
             </ErrorBoundary>
           )}
-          {!Capacitor.isNativePlatform() && <CookieConsent />}
-          <HostedConfigSignIn />
-          <MasterPasswordPrompt />
           {__CALINO_RUNTIME_CONFIG__ && !Capacitor.isNativePlatform() && <DeploymentUpdate />}
           <Routes>
             <Route path="/month" element={<CalendarApp />} />
@@ -1102,7 +1142,9 @@ function App(): JSX.Element {
               element={
                 <ErrorBoundary>
                   <Suspense fallback={null}>
-                    <SettingsPage />
+                    <EditingRoute>
+                      <SettingsPage />
+                    </EditingRoute>
                   </Suspense>
                 </ErrorBoundary>
               }
@@ -1117,9 +1159,16 @@ function App(): JSX.Element {
                 </ErrorBoundary>
               }
             />
-            <Route path="/setup" element={<SetupPage />} />
+            <Route
+              path="/setup"
+              element={
+                <EditingRoute>
+                  <SetupPage />
+                </EditingRoute>
+              }
+            />
           </Routes>
-        </CalDAVProvider>
+        </CalendarSurface>
       </ThemeProvider>
     </BrowserRouter>
   )

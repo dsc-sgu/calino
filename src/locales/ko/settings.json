@@ -1,4 +1,23 @@
 {
+  "desktop": {
+    "startup": "시작 설정",
+    "login": "로그인할 때 Calino 시작",
+    "loginHint": "이 기기에만 적용돼요.",
+    "tray": "시스템 트레이에서 시작",
+    "trayHint": "창을 보려면 트레이에서 Calino를 열거나 Calino를 다시 실행하세요.",
+    "blocked": "Windows에서 이 항목을 껐어요. 시작 앱에서 Calino를 켜세요.",
+    "stale": "시작 항목이 다른 위치를 가리켜요. 이 Calino를 사용하려면 자동 시작을 켜세요.",
+    "failed": "설정을 적용할 수 없어요. 다시 시도하세요.",
+    "effects": "창 효과",
+    "main": "기본 창",
+    "mainHint": "상단과 사이드바에 효과를 적용해요. 캘린더 격자는 불투명하게 유지돼요.",
+    "mini": "미니 캘린더",
+    "miniHint": "팝업에 효과를 적용해요. 편집기는 불투명하게 유지돼요.",
+    "solid": "불투명",
+    "mica": "Mica",
+    "blur": "배경 흐림",
+    "disabled": "시스템에서 창 효과를 껐어요."
+  },
   "nav": {
     "title": "설정",
     "general": "일반",
@@ -161,11 +180,13 @@
     "overdueTaskBadge": {
       "label": "기한 지난 할 일 배지",
       "desc": "기한이 지난 할 일이 있으면 앱 아이콘에 배지를 표시해요."
-    },
-    "rollingTaskCompletion": {
-      "label": "모바일 동기화용 순차 완료",
-      "desc": "반복되는 할 일을 완료하면 다음 날짜로 옮기고 완료된 회차는 별도의 할 일로 저장해요. DAVx⁵/OpenTasks, Tasks.org, Apple Reminders와 양방향 동기화할 때 필요해요."
     }
+  },
+  "rollingTaskCompletion": {
+    "label": "모바일 동기화용 순차 완료",
+    "desc": "반복되는 할 일을 완료하면 다음 날짜로 옮기고 완료된 회차는 별도의 할 일로 저장해요. DAVx⁵/OpenTasks, Tasks.org, Apple Reminders와 양방향 동기화할 때 필요해요.",
+    "learnMore": "자세히 보기",
+    "location": "사이드바에서 연결된 캘린더를 마우스 오른쪽 버튼으로 클릭한 다음 ‘{{settings}}’을 선택하세요."
   },
   "calendar": {
     "title": "캘린더",
@@ -202,6 +223,7 @@
     },
     "showWeekNumbersInSidebar": {
       "label": "사이드바에 주차 표시",
+      "desktopLabel": "사이드바와 미니 캘린더에 주차 표시",
       "desc": "미니 캘린더의 각 행 옆에 ISO 주차를 표시해요.",
       "ariaLabel": "사이드바에 주차 표시"
     },
@@ -834,6 +856,7 @@
       "body": "이 개인정보 처리방침에 대해 궁금한 점이 있다면 아래로 연락해 주세요:"
     }
   },
+  "plaintextConfigWarning": "이 서버는 인증 정보를 평문으로 저장합니다. 설정 파일을 다운로드할 수 있는 사람은 누구나 파일에 포함된 비밀번호와 비공개 피드 URL을 볼 수 있습니다.",
   "hostedConfigSignIn": {
     "title": "호스팅 구성에 연결",
     "description": "이 인스턴스의 공유 구성을 다운로드하려면 로그인해 주세요.",
@@ -908,7 +931,20 @@
       "title": "Calino 설정 마법사",
       "subtitle": "자체 호스팅 Calino 인스턴스용 구성 파일을 생성해요.",
       "stepAccounts": "계정",
-      "stepPassword": "비밀번호",
+      "stepProtection": "보호",
+      "advanced": "고급",
+      "plaintext": "평문 인증 정보",
+      "plaintextWarning": "이 파일을 읽을 수 있는 사람은 누구나 비밀번호, 인증 헤더, 비공개 캘린더 URL을 사용할 수 있습니다.",
+      "plaintextUse": "무인 화면에는 별도의 읽기 전용 계정을 사용하세요. 이 옵션을 사용하려면 평문 인증 정보를 지원하는 Docker 이미지가 필요합니다.",
+      "plaintextConsent": "모든 인증 정보를 암호화하지 않고 저장하겠습니다.",
+      "plaintextInvalid": "계정으로 돌아가세요. 이름, URL, 로그인 정보를 확인하세요.",
+      "plaintextDownload": "평문 JSON 다운로드",
+      "plaintextRestrict": "기본적으로 다운로드는 비활성화되어 있습니다. 배포 안내에 따라 화면 장치만 파일에 접근할 수 있도록 설정하세요.",
+      "plaintextMount": "<code>calino.config.json</code> 파일이 있는 디렉터리를 <code>/calino</code>에 읽기 전용으로 마운트하세요.",
+      "plaintextFlag": "컨테이너 환경에 <code>CALINO_ALLOW_PLAINTEXT_CREDENTIALS=true</code>를 설정하세요.",
+      "plaintextRestart": "컨테이너를 다시 만드세요.",
+      "displayPath": "대시보드에서 사용하려면 Calino 서버의 <code>{{path}}</code>를 여세요.",
+      "displayGuide": "배포 및 대시보드 설정 안내",
       "stepDownload": "다운로드",
       "remove": "{{name}} 제거",
       "displayName": "표시 이름",

@@ -200,6 +200,33 @@ test.describe('ICS drag-and-drop import', () => {
     ).toBeVisible()
   })
 
+  test('a file dropped in a browsing tab waits for takeover before import', async ({
+    page,
+    context,
+  }) => {
+    await page.goto('/week')
+    await page.locator('[data-date]').first().waitFor()
+    await page.keyboard.press('c')
+    await page.locator('[data-component="event-title-input"]').fill('Open draft')
+    const other = await context.newPage()
+    await other.goto('/week')
+    await other.locator('[data-date]').first().waitFor()
+    const modal = other.locator('[data-component="ics-import-modal"]')
+    const prompt = other.locator('[data-component="tab-handover"]')
+    await dropIcsFile(other, IMPORT_ICS, 'dropped.ics')
+    await prompt.getByRole('button', { name: 'Cancel' }).click()
+    await expect(prompt).toBeHidden()
+    await expect(modal).toHaveCount(0)
+    await dropIcsFile(other, IMPORT_ICS, 'dropped.ics')
+    await prompt.getByRole('button', { name: 'Take over here' }).click()
+    await expect(modal.getByText('Dropped Event')).toBeVisible()
+    await modal.locator('[data-testid="ics-import-confirm"]').click()
+    await expect(
+      page.locator('[data-component="event-card"]', { hasText: 'Dropped Event' }).first()
+    ).toBeVisible()
+    await expect(page.locator('[data-component="tab-draft"]')).toBeVisible()
+  })
+
   test('renders a recurring all-day event whose source year is below 1000', async ({ page }) => {
     await page.goto('/week')
     await page.locator('[data-date]').first().waitFor()
@@ -229,6 +256,123 @@ test.describe('ICS drag-and-drop import', () => {
     })
 
     await expect(page.locator('[data-component="ics-import-modal"]')).toHaveCount(0)
+  })
+})
+
+const FLIGHT_ICS = `BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Calino Test//EN
+BEGIN:VEVENT
+UID:flight-home@calino.test
+DTSTART;TZID=Asia/Tokyo:20260708T170000
+DTEND;TZID=America/Los_Angeles:20260708T100000
+SUMMARY:Flight HND to LAX
+END:VEVENT
+END:VCALENDAR`
+
+test.describe('ICS import of an event that ends in another zone', () => {
+  test.use({ timezoneId: 'UTC' })
+
+  test('shows a flight that lands at an earlier local time than it left', async ({ page }) => {
+    await clearState(page)
+    await page.clock.setFixedTime(new Date('2026-07-08T08:00:00Z'))
+    await page.goto('/week')
+    await page.locator('[data-date]').first().waitFor()
+    await dropIcsFile(page, FLIGHT_ICS, 'flight.ics')
+
+    const modal = page.locator('[data-component="ics-import-modal"]')
+    await expect(modal.getByText('Flight HND to LAX')).toBeVisible()
+    await modal.locator('[data-testid="ics-import-confirm"]').click()
+
+    // 17:00 in Tokyo is 08:00 UTC and 10:00 in Los Angeles is 17:00 UTC.
+    const flight = page
+      .locator('[data-component="event-card"]', { hasText: 'Flight HND to LAX' })
+      .first()
+    await expect(flight).toBeVisible()
+    await flight.click()
+    await expect(page.locator('[data-component="event-preview"]')).toContainText(
+      /8:00 ?AM\s*[-–]\s*5:00 ?PM|08:00\s*[-–]\s*17:00/
+    )
+  })
+})
+
+// The way Evolution and GNOME Calendar write a series: the zone name has a
+// vendor prefix, and the rule has a parameter.
+const GNOME_SERIES_ICS = `BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Calino//Test//EN
+BEGIN:VEVENT
+UID:gnome-series@calino.test
+SUMMARY:Weekly choir
+DTSTART;TZID=/freeassociation.sourceforge.net/Europe/Berlin:20260708T190000
+DTEND;TZID=/freeassociation.sourceforge.net/Europe/Berlin:20260708T200000
+RRULE;X-EVOLUTION-ENDDATE=20260729T170000Z:FREQ=WEEKLY;COUNT=4;BYDAY=WE
+END:VEVENT
+END:VCALENDAR`
+
+test.describe('ICS import of a series from GNOME Calendar', () => {
+  test.use({ timezoneId: 'UTC' })
+
+  test('shows the series in every week', async ({ page }) => {
+    await clearState(page)
+    await page.clock.setFixedTime(new Date('2026-07-08T08:00:00Z'))
+    await page.goto('/month')
+    await page.locator('[data-date]').first().waitFor()
+    await dropIcsFile(page, GNOME_SERIES_ICS, 'choir.ics')
+
+    const modal = page.locator('[data-component="ics-import-modal"]')
+    await expect(modal.getByText('Weekly choir')).toBeVisible()
+    await modal.locator('[data-testid="ics-import-confirm"]').click()
+
+    const choir = page.locator('[data-component="event-card"]', { hasText: 'Weekly choir' })
+    await expect(choir).toHaveCount(4)
+    await choir.last().click()
+    // 19:00 in Berlin is 17:00 UTC.
+    await expect(page.locator('[data-component="event-preview"]')).toContainText(
+      /5:00 ?PM\s*[-–]\s*6:00 ?PM|17:00\s*[-–]\s*18:00/
+    )
+  })
+})
+
+// Exchange can name a zone that only its own file defines.
+const EXCHANGE_SERIES_ICS = `BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Calino//Test//EN
+BEGIN:VEVENT
+UID:exchange-series@calino.test
+SUMMARY:Team sync
+DTSTART;TZID=Customized Time Zone:20260708T100000
+DTEND;TZID=Customized Time Zone:20260708T110000
+RRULE:FREQ=WEEKLY;COUNT=3
+END:VEVENT
+END:VCALENDAR`
+
+test.describe('ICS import of a series in a zone only its file defines', () => {
+  test.use({ timezoneId: 'UTC' })
+
+  test('changes the time of all events', async ({ page }) => {
+    await clearState(page)
+    await page.clock.setFixedTime(new Date('2026-07-08T08:00:00Z'))
+    await page.goto('/month')
+    await page.locator('[data-date]').first().waitFor()
+    await dropIcsFile(page, EXCHANGE_SERIES_ICS, 'sync.ics')
+
+    const modal = page.locator('[data-component="ics-import-modal"]')
+    await expect(modal.getByText('Team sync')).toBeVisible()
+    await modal.locator('[data-testid="ics-import-confirm"]').click()
+
+    const sync = page.locator('[data-component="event-card"]', { hasText: 'Team sync' })
+    await expect(sync).toHaveCount(3)
+    await sync.nth(1).click()
+    const preview = page.locator('[data-component="event-preview"]')
+    await preview.getByText(/10:00.*11:00/).click()
+    // The start field. The end moves with it.
+    await preview.locator('input').first().fill('14:00')
+    await preview.locator('input').first().press('Enter')
+    await page.getByRole('button', { name: 'All events' }).click()
+
+    await sync.first().click()
+    await expect(preview).toContainText(/2:00 ?PM\s*[-–]\s*3:00 ?PM|14:00\s*[-–]\s*15:00/)
   })
 })
 

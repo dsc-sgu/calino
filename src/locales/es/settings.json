@@ -1,4 +1,23 @@
 {
+  "desktop": {
+    "startup": "Inicio",
+    "login": "Iniciar Calino al iniciar sesión",
+    "loginHint": "Solo se aplica a este dispositivo.",
+    "tray": "Iniciar en la bandeja del sistema",
+    "trayHint": "Abre Calino desde la bandeja o vuelve a iniciarlo para mostrar la ventana.",
+    "blocked": "Windows ha desactivado esta entrada. Activa Calino en Aplicaciones de inicio.",
+    "stale": "La entrada de inicio apunta a otra ubicación. Activa el inicio para usar esta copia de Calino.",
+    "failed": "No se pudo aplicar el ajuste. Inténtalo de nuevo.",
+    "effects": "Efectos de ventana",
+    "main": "Ventana principal",
+    "mainHint": "Aplica el efecto a la cabecera y la barra lateral. La cuadrícula del calendario sigue opaca.",
+    "mini": "Minicalendario",
+    "miniHint": "Aplica el efecto a la ventana emergente. El editor sigue opaco.",
+    "solid": "Opaco",
+    "mica": "Mica",
+    "blur": "Fondo desenfocado",
+    "disabled": "El sistema ha desactivado los efectos de ventana."
+  },
   "nav": {
     "title": "Ajustes",
     "general": "General",
@@ -161,11 +180,13 @@
     "overdueTaskBadge": {
       "label": "Insignia de tareas vencidas",
       "desc": "Mostrar una insignia en el icono de la aplicación cuando haya tareas vencidas"
-    },
-    "rollingTaskCompletion": {
-      "label": "Finalización rodante para sincronización móvil",
-      "desc": "Mueva una tarea recurrente a su próxima fecha y guarde cada aparición completada como su propia tarea. Necesario para la sincronización bidireccional con DAVx⁵/OpenTasks, Tasks.org y Apple Reminders."
     }
+  },
+  "rollingTaskCompletion": {
+    "label": "Finalización rodante para sincronización móvil",
+    "desc": "Mueva una tarea recurrente a su próxima fecha y guarde cada aparición completada como su propia tarea. Necesario para la sincronización bidireccional con DAVx⁵/OpenTasks, Tasks.org y Apple Reminders.",
+    "learnMore": "Más información",
+    "location": "En la barra lateral, haga clic con el botón derecho en un calendario conectado y seleccione «{{settings}}»."
   },
   "calendar": {
     "title": "Calendario",
@@ -202,6 +223,7 @@
     },
     "showWeekNumbersInSidebar": {
       "label": "Mostrar números de semana en la barra lateral",
+      "desktopLabel": "Mostrar números de semana en la barra lateral y el minicalendario",
       "desc": "Muestra los números de semana ISO junto a cada fila del minicalendario",
       "ariaLabel": "Mostrar números de semana en la barra lateral"
     },
@@ -834,6 +856,7 @@
       "body": "Si tienes preguntas sobre esta política de privacidad, ponte en contacto con:"
     }
   },
+  "plaintextConfigWarning": "Este servidor usa credenciales en texto sin cifrar. Cualquiera que pueda descargar la configuración puede leer las contraseñas y las URL de los calendarios privados que contiene.",
   "hostedConfigSignIn": {
     "title": "Conectar con la configuración alojada",
     "description": "Inicia sesión para descargar la configuración compartida de esta instancia.",
@@ -908,7 +931,20 @@
       "title": "Configuración de Calino",
       "subtitle": "Genera un archivo de configuración para tu instancia de Calino autoalojada.",
       "stepAccounts": "Cuentas",
-      "stepPassword": "Contraseña",
+      "stepProtection": "Protección",
+      "advanced": "Avanzado",
+      "plaintext": "Credenciales en texto plano",
+      "plaintextWarning": "Cualquier persona que pueda leer este archivo puede usar las contraseñas, las cabeceras de autenticación y las URL privadas de los calendarios.",
+      "plaintextUse": "Usa una cuenta independiente de solo lectura para una pantalla sin supervisión. Esta opción requiere una imagen de Docker compatible con credenciales en texto plano.",
+      "plaintextConsent": "Quiero guardar todas las credenciales sin cifrar.",
+      "plaintextInvalid": "Vuelve a Cuentas. Comprueba los nombres, las URL y los datos de acceso.",
+      "plaintextDownload": "Descargar JSON en texto plano",
+      "plaintextRestrict": "Las descargas están desactivadas de forma predeterminada. Sigue las instrucciones de instalación para que solo la pantalla tenga acceso al archivo.",
+      "plaintextMount": "Monta el directorio que contiene <code>calino.config.json</code> en modo de solo lectura en <code>/calino</code>.",
+      "plaintextFlag": "Configura <code>CALINO_ALLOW_PLAINTEXT_CREDENTIALS=true</code> en el entorno del contenedor.",
+      "plaintextRestart": "Vuelve a crear el contenedor.",
+      "displayPath": "Para un panel, abre <code>{{path}}</code> en tu servidor de Calino.",
+      "displayGuide": "Instrucciones para la instalación y el panel",
       "stepDownload": "Descarga",
       "remove": "Quitar {{name}}",
       "displayName": "Nombre para mostrar",

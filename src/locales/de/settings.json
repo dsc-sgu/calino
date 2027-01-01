@@ -1,4 +1,23 @@
 {
+  "desktop": {
+    "startup": "Autostart",
+    "login": "Calino bei der Anmeldung starten",
+    "loginHint": "Gilt nur für dieses Gerät.",
+    "tray": "Im Infobereich starten",
+    "trayHint": "Öffnen Sie Calino über den Infobereich oder starten Sie Calino erneut, um das Fenster anzuzeigen.",
+    "blocked": "Windows hat diesen Eintrag deaktiviert. Aktivieren Sie Calino unter „Autostart-Apps“.",
+    "stale": "Der Autostart-Eintrag verweist auf einen anderen Speicherort. Aktivieren Sie den Autostart für diese Kopie von Calino.",
+    "failed": "Die Einstellung konnte nicht angewendet werden. Versuchen Sie es erneut.",
+    "effects": "Fenstereffekte",
+    "main": "Hauptfenster",
+    "mainHint": "Den Effekt auf die Kopf- und Seitenleiste anwenden. Das Kalenderraster bleibt undurchsichtig.",
+    "mini": "Minikalender",
+    "miniHint": "Den Effekt auf das Popup anwenden. Der Editor bleibt undurchsichtig.",
+    "solid": "Undurchsichtig",
+    "mica": "Mica",
+    "blur": "Unscharfer Hintergrund",
+    "disabled": "Das System hat die Fenstereffekte deaktiviert."
+  },
   "nav": {
     "title": "Einstellungen",
     "general": "Allgemein",
@@ -161,11 +180,13 @@
     "overdueTaskBadge": {
       "label": "Kennzeichen für überfällige Aufgaben",
       "desc": "Für überfällige Aufgaben ein Kennzeichen auf dem App-Symbol anzeigen"
-    },
-    "rollingTaskCompletion": {
-      "label": "Rollierende Erledigung für mobile Synchronisation",
-      "desc": "Verschieben Sie eine wiederkehrende Aufgabe auf das nächste Datum und speichern Sie jedes abgeschlossene Vorkommen als eigene Aufgabe. Erforderlich für die Zwei-Wege-Synchronisation mit DAVx⁵/OpenTasks, Tasks.org und Apple Reminders."
     }
+  },
+  "rollingTaskCompletion": {
+    "label": "Rollierende Erledigung für mobile Synchronisation",
+    "desc": "Verschieben Sie eine wiederkehrende Aufgabe auf das nächste Datum und speichern Sie jedes abgeschlossene Vorkommen als eigene Aufgabe. Erforderlich für die Zwei-Wege-Synchronisation mit DAVx⁵/OpenTasks, Tasks.org und Apple Reminders.",
+    "learnMore": "Mehr erfahren",
+    "location": "Klicken Sie in der Seitenleiste mit der rechten Maustaste auf einen verbundenen Kalender und wählen Sie „{{settings}}“."
   },
   "calendar": {
     "title": "Kalender",
@@ -202,6 +223,7 @@
     },
     "showWeekNumbersInSidebar": {
       "label": "Wochennummern in der Seitenleiste anzeigen",
+      "desktopLabel": "Wochennummern in der Seitenleiste und im Minikalender anzeigen",
       "desc": "ISO-Wochennummern neben jeder Zeile im Minikalender anzeigen",
       "ariaLabel": "Wochennummern in der Seitenleiste anzeigen"
     },
@@ -834,6 +856,7 @@
       "body": "Wenn Sie Fragen zu dieser Datenschutzerklärung haben, wenden Sie sich bitte an:"
     }
   },
+  "plaintextConfigWarning": "Dieser Server verwendet Zugangsdaten im Klartext. Wer die Konfiguration herunterladen kann, kann die darin enthaltenen Passwörter und privaten Feed-URLs lesen.",
   "hostedConfigSignIn": {
     "title": "Mit gehosteter Konfiguration verbinden",
     "description": "Melde dich an, um die gemeinsame Konfiguration dieser Instanz herunterzuladen.",
@@ -908,7 +931,20 @@
       "title": "Calino-Einrichtung",
       "subtitle": "Erstelle eine Konfigurationsdatei für deine selbst gehostete Calino-Instanz.",
       "stepAccounts": "Konten",
-      "stepPassword": "Passwort",
+      "stepProtection": "Schutz",
+      "advanced": "Erweitert",
+      "plaintext": "Zugangsdaten im Klartext",
+      "plaintextWarning": "Wer diese Datei lesen kann, kann die Passwörter, Authentifizierungsheader und privaten Kalender-URLs verwenden.",
+      "plaintextUse": "Verwende für eine unbeaufsichtigte Anzeige ein separates Konto mit reinem Lesezugriff. Diese Option erfordert ein Docker-Image, das Zugangsdaten im Klartext unterstützt.",
+      "plaintextConsent": "Ich möchte alle Zugangsdaten unverschlüsselt speichern.",
+      "plaintextInvalid": "Gehe zurück zu den Konten. Prüfe Namen, URLs und Zugangsdaten.",
+      "plaintextDownload": "Klartext-JSON herunterladen",
+      "plaintextRestrict": "Downloads sind standardmäßig deaktiviert. Befolge die Anleitung zur Bereitstellung, um nur der Anzeige Zugriff auf die Datei zu geben.",
+      "plaintextMount": "Binde das Verzeichnis mit <code>calino.config.json</code> schreibgeschützt unter <code>/calino</code> ein.",
+      "plaintextFlag": "Setze <code>CALINO_ALLOW_PLAINTEXT_CREDENTIALS=true</code> in der Containerumgebung.",
+      "plaintextRestart": "Erstelle den Container neu.",
+      "displayPath": "Öffne für ein Dashboard <code>{{path}}</code> auf deinem Calino-Server.",
+      "displayGuide": "Anleitung für Bereitstellung und Dashboard",
       "stepDownload": "Download",
       "remove": "{{name}} entfernen",
       "displayName": "Anzeigename",

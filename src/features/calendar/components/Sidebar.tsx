@@ -17,6 +17,7 @@ import {
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable'
 import { SidebarCalendarRow } from './SidebarCalendarRow'
+import { isoWeekForRow } from '../lib/weekNumber'
 import { AnimatePresence, motion, useMotionValue } from 'framer-motion'
 import { useReducedMotion } from '@/hooks/useReducedMotion'
 import { useDrawerDrag } from '@/hooks/useDrawerDrag'
@@ -34,7 +35,6 @@ import {
   addMonths,
   subMonths,
   parseISO,
-  getISOWeek,
 } from 'date-fns'
 import { CALENDAR_COLORS, config, TOAST_DURATION_MS } from '@/config'
 import { isHomeToday, useHomeTimezone } from '@/lib/homeTimezone'
@@ -46,6 +46,8 @@ import {
 import { useCalendarStore } from '@/store/calendarStore'
 import { useSettingsStore } from '@/store/settingsStore'
 import { getMonthNames, getNarrowWeekdayLabels } from './weekdayLabels'
+import { useTabWriter } from '@/hooks/useTabWriter'
+import { deferEdit, isWriter, requestEditing } from '@/lib/tabSession'
 import { useCalDAVSyncStore } from '@/store/caldavSyncStore'
 import { useCalDAV } from '@/features/caldav/hooks/useCalDAV'
 import { useUpdateCheck } from '@/hooks/useUpdateCheck'
@@ -125,6 +127,7 @@ export function Sidebar({
     x: number
     y: number
     calendarId: string
+    trigger: HTMLInputElement | null
   } | null>(null)
   const [showSubscribeCalendar, setShowSubscribeCalendar] = useState(false)
   const [addCalendarMenu, setAddCalendarMenu] = useState<{ x: number; y: number } | null>(null)
@@ -164,6 +167,7 @@ export function Sidebar({
   )
   const showAddCalendar = useCalendarStore((state) => state.showAddCalendar)
   const setShowAddCalendar = useCalendarStore((state) => state.setShowAddCalendar)
+  const writer = useTabWriter()
   const globalSyncStatus = useCalDAVSyncStore((state) => state.status)
   const {
     accounts,
@@ -174,6 +178,12 @@ export function Sidebar({
   } = useCalDAV()
   const { addSubscription, updateSubscription } = useWebcalSubscriptions()
   const navigate = useNavigate()
+
+  const settingsCalendar = settingsCalendarId
+    ? calendars.find((calendar) => calendar.id === settingsCalendarId)
+    : undefined
+  // Sync can remove the open calendar. Forget its id so rediscovery won't reopen Settings.
+  if (settingsCalendarId && !settingsCalendar) setSettingsCalendarId(null)
 
   const accountIds = useMemo(
     () => [
@@ -214,6 +224,7 @@ export function Sidebar({
 
   const handleSyncAll = async (): Promise<void> => {
     if (accountIds.length === 0 || isSyncingAll) return
+    if (!isWriter() && !(await requestEditing())) return
     if (globalSyncStatus === 'syncing') {
       showToast(t('views.sidebar.calendarsAlreadySyncing'))
       return
@@ -237,12 +248,12 @@ export function Sidebar({
   }
 
   useEffect(() => {
-    if (hasAutoSyncedCalendars || accountIds.length === 0) return
+    if (!writer || !isWriter() || hasAutoSyncedCalendars || accountIds.length === 0) return
     hasAutoSyncedCalendars = true
     runSyncAll().catch((error) => {
       console.warn('[CalDAV] Automatic calendar sync failed:', error)
     })
-  }, [accountIds.length, runSyncAll])
+  }, [accountIds.length, runSyncAll, writer])
 
   // Initialize miniDate from the store on first render
   useEffect(() => {
@@ -265,6 +276,7 @@ export function Sidebar({
   const effectiveMiniDate = miniDate ?? parseISO(currentDate)
 
   const handleSyncCalendar = async (calendarId: string, accountId?: string): Promise<void> => {
+    if (!isWriter() && !(await requestEditing())) return
     if (!accountId || syncingCalendarId) return
     // Same guard handleSyncAll applies: a per-calendar sync must not overlap a
     // sync-all already in flight for the same account.
@@ -299,9 +311,14 @@ export function Sidebar({
     }
   }
 
-  const handleContextMenu = (e: React.MouseEvent, calendarId: string): void => {
+  const handleContextMenu = (e: React.MouseEvent<HTMLLabelElement>, calendarId: string): void => {
     e.preventDefault()
-    setContextMenu({ x: e.clientX, y: e.clientY, calendarId })
+    setContextMenu({
+      x: e.clientX,
+      y: e.clientY,
+      calendarId,
+      trigger: e.currentTarget.querySelector('input[type="checkbox"]'),
+    })
   }
 
   const closeContextMenu = (): void => {
@@ -354,6 +371,7 @@ export function Sidebar({
   }, [])
 
   const handleStartRename = (id: string, name: string): void => {
+    if (deferEdit(() => handleStartRename(id, name))) return
     setEditingId(id)
     setEditName(name)
     setTimeout(() => inputRef.current?.select(), 0)
@@ -399,7 +417,9 @@ export function Sidebar({
   }
 
   const handleColorChange = async (calendarId: string, color: string): Promise<void> => {
-    const calendar = calendars.find((item) => item.id === calendarId)
+    if (!isWriter() && !(await requestEditing())) return
+    const calendar = useCalendarStore.getState().getCalendar(calendarId)
+    if (!calendar) return
     updateCalendar(calendarId, { color })
     setColorPickerCalendarId(null)
 
@@ -590,6 +610,15 @@ export function Sidebar({
                 : sidebarWidth,
         }}
         data-component="sidebar"
+        data-tab-busy={
+          !!(
+            editingId ||
+            showCreateCalendar ||
+            showDeleteCalendar ||
+            showSubscribeCalendar ||
+            settingsCalendar
+          )
+        }
       >
         {/* Sidebar content — hidden when collapsed via CSS */}
         <div className={styles.sidebarContent}>
@@ -673,7 +702,7 @@ export function Sidebar({
                 <span className={styles.miniWeekNumHeader} aria-hidden="true" />
               )}
               {weekdays.map((day, idx) => (
-                <span key={idx} className={styles.miniWeekday}>
+                <span key={idx} className={styles.miniWeekday} data-component="mini-weekday">
                   {day}
                 </span>
               ))}
@@ -685,7 +714,9 @@ export function Sidebar({
                   className={`${styles.miniDays} ${showWeekNumbersInSidebar ? styles.withWeekNum : ''}`}
                 >
                   {showWeekNumbersInSidebar && (
-                    <span className={styles.miniWeekNumber}>{getISOWeek(week[0])}</span>
+                    <span className={styles.miniWeekNumber} data-component="mini-week-number">
+                      {isoWeekForRow(week[0])}
+                    </span>
                   )}
                   {week.map((day) => {
                     const isCurrentMonth = isSameMonth(day, effectiveMiniDate)
@@ -775,7 +806,8 @@ export function Sidebar({
                   className={styles.addCalendarButton}
                   onClick={(e) => {
                     const rect = e.currentTarget.getBoundingClientRect()
-                    setAddCalendarMenu({ x: rect.left, y: rect.bottom + 4 })
+                    const show = () => setAddCalendarMenu({ x: rect.left, y: rect.bottom + 4 })
+                    if (!deferEdit(show)) show()
                   }}
                   title={t('views.sidebar.addCalendar')}
                   aria-label={t('views.sidebar.addCalendar')}
@@ -1148,8 +1180,8 @@ export function Sidebar({
               document.body
             )}
           <EditCalendarSettingsModal
-            isOpen={!!settingsCalendarId}
-            calendarId={settingsCalendarId || ''}
+            isOpen={!!settingsCalendar}
+            calendarId={settingsCalendar?.id ?? ''}
             onClose={() => setSettingsCalendarId(null)}
           />
           <CreateCalendarModal
@@ -1197,6 +1229,7 @@ export function Sidebar({
                     ? {
                         label: t('views.sidebar.showAllCalendars'),
                         dataComponent: 'calendar-show-all',
+                        needsEditing: false,
                         onClick: () => {
                           restoreCalendarVisibility()
                           closeContextMenu()
@@ -1205,6 +1238,7 @@ export function Sidebar({
                     : {
                         label: t('views.sidebar.isolateCalendar'),
                         dataComponent: 'calendar-isolate',
+                        needsEditing: false,
                         onClick: () => {
                           isolateCalendar(contextMenu.calendarId)
                           closeContextMenu()
@@ -1238,6 +1272,7 @@ export function Sidebar({
                   {
                     label: t('views.sidebar.exportCalendar'),
                     dataComponent: 'export-calendar-ics',
+                    needsEditing: false,
                     onClick: () => {
                       const calendar = calendars.find((c) => c.id === contextMenu.calendarId)
                       if (calendar) {
@@ -1274,6 +1309,8 @@ export function Sidebar({
                           onClick: () => {
                             const calendar = calendars.find((c) => c.id === contextMenu.calendarId)
                             if (calendar) {
+                              // The menu unmounts. Let the dialog restore focus to the calendar.
+                              contextMenu.trigger?.focus({ preventScroll: true })
                               setSettingsCalendarId(calendar.id)
                             }
                             closeContextMenu()

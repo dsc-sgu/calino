@@ -1,3 +1,4 @@
+import { deferEdit } from '@/lib/tabSession'
 import type { JSX } from 'react'
 import { useNavigate } from 'react-router'
 import { useTranslation } from 'react-i18next'
@@ -34,8 +35,13 @@ export function QuickSettingsPanel({
   const hideCompletedTasksInMonthView = useSettingsStore(
     (state) => state.hideCompletedTasksInMonthView
   )
-  const updateSettings = useSettingsStore((state) => state.updateSettings)
-  const hasPreconfiguredAccounts = useConfigStore((state) => state.hasPreconfiguredAccounts)
+  const update = useSettingsStore((state) => state.updateSettings)
+  const updateSettings: typeof update = (changes) => {
+    if (!deferEdit(() => update(changes))) update(changes)
+  }
+  const canLock = useConfigStore(
+    (state) => state.hasPreconfiguredAccounts && state.config?.credentialMode !== 'plaintext'
+  )
   const lock = useConfigStore((state) => state.lock)
   const isMobile = useIsMobile()
 
@@ -99,7 +105,7 @@ export function QuickSettingsPanel({
           <span className={styles.toggleThumb} />
         </button>
       </div>
-      {(!hideAllSettingsLink || hasPreconfiguredAccounts) && (
+      {(!hideAllSettingsLink || canLock) && (
         <>
           <div className={styles.quickSettingsDivider} />
           <div
@@ -111,10 +117,12 @@ export function QuickSettingsPanel({
                 {t('surface.allSettings')}
               </button>
             )}
-            {hasPreconfiguredAccounts && (
+            {canLock && (
               <button
                 className={styles.quickSettingsLock}
-                onClick={() => lock()}
+                onClick={() => {
+                  if (!deferEdit(() => void lock())) void lock()
+                }}
                 aria-label={t('surface.lockCalino')}
                 title={t('surface.lock')}
               >

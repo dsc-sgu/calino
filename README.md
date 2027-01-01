@@ -47,7 +47,7 @@ This repository also builds a Capacitor-wrapped Android app with OS-level remind
 
 ## Desktop app
 
-Calino also runs as a standalone desktop app on Windows and Linux, built with [Tauri](https://tauri.app) from the same web app. It syncs with CalDAV servers without needing CORS headers or a proxy, keeps running in the system tray so reminders still arrive, and on Windows 11 matches its title bar to your theme. Installers, a portable Windows executable, an AppImage, `.deb` and `.rpm` packages are attached to each [GitHub Release](https://github.com/Ivan-Malinovski/calino/releases); NixOS users can use the flake in `desktop/`. See [`desktop/README.md`](./desktop/README.md) for installation and development.
+Calino also runs as a standalone desktop app on Windows and Linux, built with [Tauri](https://tauri.app) from the same web app. It syncs with CalDAV servers without needing CORS headers or a proxy and keeps running in the system tray so reminders still arrive. The calendar header includes the window controls and uses your theme and window effect. Each [GitHub Release](https://github.com/Ivan-Malinovski/calino/releases) includes installers, a portable Windows executable, an AppImage, `.deb` and `.rpm` packages. NixOS users can use the flake in `desktop/`. See [`desktop/README.md`](./desktop/README.md) for installation and development.
 
 ---
 
@@ -57,6 +57,8 @@ I have made it as close as possible, as to what I envision the perfect CalDAV no
 
 ### Views
 - **Month, Week, 3-day, Day, Agenda, Year**
+- If there is not enough space for the view tabs, select the current view name to open the view menu.
+- In **Week**, use the arrows next to **Today** to move one week. To move one day, put the pointer over the date range or press **Tab** to show the day arrows. On a touch screen, the day arrows stay visible.
 - Click week numbers to jump straight to that week
 - Click any date to see it in day view
 - Drag events to move them, drag edges to resize
@@ -121,7 +123,7 @@ For notification reminders to actually fire reliably, some phone makers (Xiaomi/
 
 ### Security and privacy
 - **Local-first storage.** Calendar data, settings, contacts, and credentials are stored in the browser/device storage. Large attachments, photos, and raw ICS data use IndexedDB.
-- **Credential warning.** Calino obfuscates saved browser credentials with a key bundled with the app. The `/setup` wizard encrypts deployment configs separately with a password you choose.
+- **Credential warning.** Calino obfuscates saved browser credentials with a key bundled with the app. By default, the `/setup` wizard encrypts deployment credentials with a password you choose.
 - **No tracking analytics.** Calino does not include telemetry or analytics. Network requests can still go to the CalDAV/CardDAV servers, webcal feeds, configured proxy, optional map/font services, and an AI provider when those features are used.
 - **Serverless by design.** The hosted app has no Calino account database or application backend; your configured integrations still have their own operators and privacy policies.
 - **Docker hardening.** The bundled production image uses Caddy with security headers and container hardening; see [`docs/DOCKER.md`](./docs/DOCKER.md).
@@ -133,6 +135,50 @@ For notification reminders to actually fire reliably, some phone makers (Xiaomi/
 - Invitations: over CalDAV, attendee details are stored in iCalendar data and can be emailed via a local `mailto:` invite. On JMAP accounts Calino asks the server to send invitations, updates and cancellations (verified between local Stalwart users; delivery to outside addresses depends on the server's mail setup). Calino has no screen for incoming invitations or replying to them yet
 
 ---
+
+## Use Calino in several tabs
+
+Open the same Calino site in two or more tabs or windows. You can show a
+different date and view in each tab. Search for events or open a preview in
+any tab. You can show or hide calendars in each tab. When you save a change,
+the other tabs update automatically.
+
+**To edit an event**, open the event or drag it to a new time. Calino moves
+editing to that tab. Only one tab can save changes and sync at a time.
+If you drop an ICS file in another tab, Calino asks for editing access before
+it shows the import dialog. A wall display asks the editing tab to sync every
+five minutes while the display is visible.
+
+Select **?** in the message or the draft banner to see why editing stopped.
+Select **?** again to hide the explanation.
+
+If another tab has an open event or task form, select one of these options.
+
+- Select **Highlight active tab**. Look for **◆ Calino** in the tab bar.
+  Go to that tab to finish the edit.
+- Select **Take over here**. The first tab keeps the draft in memory.
+  Keep that tab open. This also keeps files that you added to the draft.
+  To continue the draft, go back to it and select **Resume editing**.
+  If the item changed, copy your text and download your files before you
+  close the form. Open the latest version and apply your changes.
+- Select **Cancel** to keep browsing.
+
+If you edit a field in a preview, save your changes or close the preview
+before you edit in another tab. If you select **Reset this device**, Calino
+reloads all open tabs. Save your work before you reset the device.
+
+If Calino is saving or syncing, wait for the operation to finish. Select
+**Try again**. If a tab does not respond, open it and check for unsaved
+changes before you close it.
+
+Use HTTPS or localhost. The browser must support Web Locks and
+BroadcastChannel. If the browser cannot coordinate the tabs, Calino shows
+the waiting screen. Finish your work in the first tab and close it. The next
+tab opens automatically.
+
+Thanks to [SteffeyDev](https://github.com/SteffeyDev) for
+[proposing automatic handover](https://github.com/Ivan-Malinovski/calino/issues/375#issuecomment-8253433352)
+and sharing the [working prototype for live updates](https://github.com/SteffeyDev/calino/commit/f659d1d48dc6c600ff0c0dd12457942e9fde6954).
 
 ## Self-hosting quick start
 
@@ -164,7 +210,18 @@ docker compose up -d
 Calino runs at http://localhost:8080 by default.
 To customize settings (site URL, offline support), create a `.env` file — see [`docs/DOCKER.md`](./docs/DOCKER.md) for full details.
 
-**Recommended for new Docker installs with preconfigured accounts:** Open `/setup` and select **Download Compose file** for a single-user deployment with one password. Mount the separate JSON export for shared configs or per-user deployments. Both load the config at runtime. See the [self-hosting guide](./docs/SELF_HOSTED_CONFIG.md) for deployment and migration instructions.
+For a single-user installation, open `/setup`. Select **Download Compose file**.
+For shared or per-user installations, mount the separate JSON file at runtime.
+See the [self-hosting guide](./docs/SELF_HOSTED_CONFIG.md) for the instructions.
+
+### Wall displays and Glance
+
+Open `/agenda?display=true` to show seven days of events without editing controls.
+Use a read-only account on the calendar server. The URL does not change account permissions.
+See the [dashboard instructions and Glance example](./docs/SELF_HOSTED_CONFIG.md#dashboard-view).
+
+Encryption is the default. The optional [plaintext export](./docs/SELF_HOSTED_CONFIG.md#plaintext-credentials-for-unattended-displays)
+requires a separate server setting. Anyone who can download that file can use the credentials.
 
 ## No-Docker
 

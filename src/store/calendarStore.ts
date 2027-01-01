@@ -1,5 +1,7 @@
+import { findEventById } from '@/lib/events'
 import { visibleTaskRecords } from '@/lib/taskStatus'
 import { planRollingTaskCompletion } from '@/lib/rollingTaskCompletion'
+import { deferEdit, eventChanged, isWriter, requestEditing } from '@/lib/tabSession'
 import { create } from 'zustand'
 import { persist, createJSONStorage } from 'zustand/middleware'
 import {
@@ -538,6 +540,7 @@ const DEFAULT_CALENDAR: Calendar = {
  * let the next sync list everything.
  */
 function dropStaleCursors(): void {
+  if (!isWriter()) return
   if (!isCacheIncomplete('calino-storage')) return
   for (const calendar of getAllCalendars()) {
     if (calendar.syncToken || calendar.ctag) {
@@ -546,6 +549,46 @@ function dropStaleCursors(): void {
   }
 }
 
+// Only attachment metadata is part of the shared event cache. The inline
+// contents live in IndexedDB and need not be loaded in every tab.
+function persistedEvent(event: CalendarEvent): CalendarEvent {
+  if (!event.attachments?.length) return event
+  return {
+    ...event,
+    attachments: event.attachments.map((att) => ({
+      ...att,
+      href: att.href.startsWith('data:') ? '' : att.href,
+    })),
+  }
+}
+
+export function eventVersion(event?: CalendarEvent): string | undefined {
+  return event && JSON.stringify(persistedEvent(event))
+}
+
+// A drop or inline edit must still refer to the version the user saw.
+export async function editEventHere(event?: CalendarEvent): Promise<boolean> {
+  if (isWriter()) return true
+  if (!event) return false
+  // Task rows and recurring instances carry view-only fields. Compare the
+  // underlying record, not its presentation in the grid.
+  const id = event.occurrenceMasterId ?? event.id
+  const previous = findEventById(useCalendarStore.getState().events, id)
+  if (!(await requestEditing()) || !isWriter()) return false
+  const current = findEventById(useCalendarStore.getState().events, id)
+  if (
+    !current ||
+    eventVersion(current) !== eventVersion(previous) ||
+    (event.lastModified && event.lastModified !== current.lastModified)
+  ) {
+    eventChanged()
+    return false
+  }
+  return true
+}
+
+// A tab can filter its view without taking editing away from another tab.
+let hasLocalVisibility = false
 const hydrationGate = createHydrationGate()
 export const calendarStoreHydrated = hydrationGate.hydrated
 
@@ -586,6 +629,7 @@ export const useCalendarStore = create<CalendarStore>()(
       journalStartInCompose: false,
 
       addEvent: (rawEvent: CalendarEvent): void => {
+        if (!isWriter()) return
         // Phase 2 (C3) — the same TZID storage invariant `updateEvent`
         // enforces: a TZID item stores naive wall clocks in its own zone. An
         // insert can carry a Z instant just as an update can (the "this and
@@ -661,6 +705,7 @@ export const useCalendarStore = create<CalendarStore>()(
       },
 
       applyEventChanges: (changes: CalendarEventChanges): void => {
+        if (!isWriter()) return
         const upserts = changes.upserts ?? []
         const deleteIds = changes.deleteIds ?? []
         const incomingCategories = changes.categories ?? []
@@ -772,6 +817,7 @@ export const useCalendarStore = create<CalendarStore>()(
       },
 
       updateEvent: (id: string, updates: Partial<CalendarEvent>): void => {
+        if (!isWriter()) return
         const safeUpdates = { ...updates }
         // #112 — `created` is write-once. Sync hands whole parsed events to
         // this action, and a server copy carrying no CREATED parses to
@@ -1037,6 +1083,7 @@ export const useCalendarStore = create<CalendarStore>()(
       },
 
       deleteEvent: (id: string): void => {
+        if (!isWriter()) return
         // Clean up attachments from IndexedDB (fire and forget)
         deleteAttachments(id).catch(() => {})
         // The raw ICS is keyed by resource href, not event id — a local-only
@@ -1189,6 +1236,7 @@ export const useCalendarStore = create<CalendarStore>()(
       },
 
       reorderCalendar: (id: string, overId: string): void => {
+        if (deferEdit(() => get().reorderCalendar(id, overId))) return
         set((state) => {
           const from = state.calendars.findIndex((calendar) => calendar.id === id)
           const to = state.calendars.findIndex((calendar) => calendar.id === overId)
@@ -1207,6 +1255,7 @@ export const useCalendarStore = create<CalendarStore>()(
       },
 
       deleteCalendar: (id: string): void => {
+        if (!isWriter()) return
         // Raw ICS blobs carry the calendar id, so they go in one query rather
         // than per event — which also catches resources no local event maps to.
         deleteRawIcsForCalendar(id).catch(() => {})
@@ -1226,6 +1275,7 @@ export const useCalendarStore = create<CalendarStore>()(
       },
 
       toggleCalendarVisibility: (id: string): void => {
+        hasLocalVisibility = true
         set((state) => ({
           calendars: state.calendars.map((c) =>
             c.id === id ? { ...c, isVisible: !c.isVisible } : c
@@ -1236,6 +1286,7 @@ export const useCalendarStore = create<CalendarStore>()(
 
       isolateCalendar: (id: string): void => {
         if (!get().calendars.some((c) => c.id === id)) return
+        hasLocalVisibility = true
         set((state) => ({
           // Keep the snapshot from the first isolation so switching the solo
           // calendar still restores the selection from before any isolating.
@@ -1250,6 +1301,7 @@ export const useCalendarStore = create<CalendarStore>()(
       restoreCalendarVisibility: (): void => {
         const snapshot = get().calendarVisibilitySnapshot
         if (!snapshot) return
+        hasLocalVisibility = true
         set((state) => ({
           calendarVisibilitySnapshot: null,
           calendars: state.calendars.map((c) =>
@@ -1396,6 +1448,22 @@ export const useCalendarStore = create<CalendarStore>()(
         initialCalendarId?: string,
         initialTaskStartDate?: string
       ): void => {
+        if (
+          deferEdit(() => {
+            if (eventId && !findEventById(get().events, eventId)) return eventChanged()
+            get().openModal(
+              date,
+              endDate,
+              eventId,
+              mode,
+              initialTitle,
+              parentTaskId,
+              initialCalendarId,
+              initialTaskStartDate
+            )
+          })
+        )
+          return
         set({
           isModalOpen: true,
           selectedEventId: eventId ?? null,
@@ -1482,6 +1550,7 @@ export const useCalendarStore = create<CalendarStore>()(
       },
 
       setShowAddCalendar: (show: boolean): void => {
+        if (show && deferEdit(() => get().setShowAddCalendar(true))) return
         set({ showAddCalendar: show })
       },
 
@@ -1494,6 +1563,7 @@ export const useCalendarStore = create<CalendarStore>()(
       },
 
       openJournalModal: (date: string, startInCompose: boolean = false): void => {
+        if (deferEdit(() => get().openJournalModal(date, startInCompose))) return
         set({
           isJournalModalOpen: true,
           journalModalDate: date,
@@ -1826,19 +1896,21 @@ export const useCalendarStore = create<CalendarStore>()(
           calendarVisibilitySnapshot: state.calendarVisibilitySnapshot ?? null,
         }
       },
+      merge: (saved, current) => {
+        const merged = { ...current, ...(saved as Partial<CalendarStore>) }
+        if (!hasLocalVisibility || isWriter()) return merged
+        // Refresh calendar metadata and discover new calendars. Keep this
+        // tab's filters, including the selection to restore after isolation.
+        const visibility = new Map(current.calendars.map((c) => [c.id, c.isVisible]))
+        merged.calendars = merged.calendars.map((c) => ({
+          ...c,
+          isVisible: visibility.get(c.id) ?? c.isVisible,
+        }))
+        merged.calendarVisibilitySnapshot = current.calendarVisibilitySnapshot
+        return merged
+      },
       partialize: (state) => ({
-        // Strip base64 data from attachments — actual data lives in IndexedDB
-        events: state.events.map((event) => {
-          if (!event.attachments || event.attachments.length === 0) return event
-          return {
-            ...event,
-            attachments: event.attachments.map((att) => ({
-              ...att,
-              // Keep href for external URLs, clear for inline (data is in IndexedDB)
-              href: att.href.startsWith('data:') ? '' : att.href,
-            })),
-          }
-        }),
+        events: state.events.map(persistedEvent),
         brokenEvents: state.brokenEvents,
         duplicateUidIssues: state.duplicateUidIssues,
         calendars: state.calendars,
@@ -1850,6 +1922,21 @@ export const useCalendarStore = create<CalendarStore>()(
     }
   )
 )
+
+/**
+ * Adds the categories the auto-categorize rules gave the store's copy of an
+ * event, so server writes carry what Calino shows. An event the store does not
+ * hold yet gets every match.
+ */
+export function withAutoCategories(event: CalendarEvent): CalendarEvent {
+  const { autoCategoryRules = [], categories = [], events = [] } = useCalendarStore.getState()
+  const stored = events.find((item) => item.id === event.id)
+  const added = applyAutoCategories(event.title, autoCategoryRules, categories).filter(
+    (name) => !event.categories?.includes(name) && (!stored || stored.categories?.includes(name))
+  )
+  if (added.length === 0) return event
+  return { ...event, categories: [...(event.categories ?? []), ...added] }
+}
 
 function applyAutoCategories(
   title: string,
