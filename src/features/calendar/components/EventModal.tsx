@@ -802,6 +802,9 @@ export function EventModal(): JSX.Element | null {
   const isRecurringEvent = initialState.recurring
   const showSuggestions = !isEditing && titleSuggestions.length > 0
   const originalEventId = initialState.originalEventId
+  // A generated occurrence resolves to its master, but a detached one has its
+  // own stored ID. Only that row is being edited, not the rest of the series.
+  const availabilityEventId = existingEvent?.id ?? selectedEventId ?? undefined
   // R2.7 — Must resolve occurrence ids back to their master. An exact match
   // left `eventType` undefined for every expanded occurrence of a recurring
   // task, so `isTaskMode` was false and saving wrote `type: 'event'` — editing
@@ -2166,7 +2169,7 @@ export function EventModal(): JSX.Element | null {
 
                 {draftEnd > draftStart && draftEnd - draftStart <= 31 * 86400000 && (
                   <OverlapHint start={draftStart} end={draftEnd} zone={formZone} travel={travelDuration}
-                    exclude={originalEventId ?? selectedEventId}
+                    exclude={availabilityEventId}
                     onPick={(start,end) => {
                       const [date, time] = start.split('T')
                       const [until, finish] = end.split('T')
@@ -2256,7 +2259,7 @@ export function EventModal(): JSX.Element | null {
                         ? `${endDate}T23:59:59`
                         : parseFormWall(`${endDate}T${endTime}:00`).toISOString()
                     }
-                    excludeEventId={originalEventId ?? selectedEventId ?? undefined}
+                    excludeEventId={availabilityEventId}
                     onDraftChange={setHasDraft}
                   />
                 )}
